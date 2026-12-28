@@ -1362,7 +1362,7 @@ class SessionWindow final : public Shell, Viewer {
     void takePicture(bool save) {
         if (taking.exchange(true)) return;
         if (camera.joinable()) camera.join();
-        camera = std::thread([this, save, path = save ? pictureFile() : Text()] {
+        camera = std::thread([this, save, name = profile.title()] {
             const wchar_t* result = L"There is no picture yet";
             HBITMAP copied{};
             try {
@@ -1371,10 +1371,11 @@ class SessionWindow final : public Shell, Viewer {
                         save ? L"Windows could not save the picture" : L"Windows could not copy the picture";
                     if (!save)
                         copied = bitmapOf(image);
-                    else if (writePicture(image, path)) {
+                    else if (const Text path = pictureFile(name); writePicture(image, path)) {
                         note(L"Saved a picture to " + path);
                         result = L"Saved to Pictures\\Slate VNC";
-                    }
+                    } else
+                        DeleteFileW(path.c_str());
                 }
             } catch (const std::bad_alloc&) {
                 result = L"There is not enough memory for the picture";
@@ -1384,18 +1385,27 @@ class SessionWindow final : public Shell, Viewer {
             taking = false;
         });
     }
-    Text pictureFile() const {
-        const Text folder = pictureFolder() + L"\\Slate VNC";
+    // Reserves a name that no other picture has.
+    static Text pictureFile(Text name) {
+        const Text folder = pictureFolder() + L"\\Slate VNC\\";
         CreateDirectoryW(folder.c_str(), nullptr);
         SYSTEMTIME now{};
         GetLocalTime(&now);
         wchar_t time[40]{};
         swprintf(time, 40, L" %04d-%02d-%02d %02d-%02d-%02d", now.wYear, now.wMonth, now.wDay, now.wHour,
                  now.wMinute, now.wSecond);
-        Text name = profile.title();
+        name.resize(std::min<size_t>(name.size(), 80));
         for (auto& c : name)
             if (c < 32 || wcschr(L"\\/:*?\"<>|", c)) c = L'-';
-        return folder + L"\\" + name + time + L".png";
+        const Text start = folder + name + time;
+        Text path = start + L".png";
+        for (int n = 2; n < 100; ++n) {
+            if (Handle(CreateFileW(path.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW, 0, nullptr)) ||
+                GetLastError() != ERROR_FILE_EXISTS)
+                break;
+            path = start + L" (" + std::to_wstring(n) + L").png";
+        }
+        return path;
     }
     static bool writePicture(Framebuffer& image, const Text& path) {
         namespace G = Gdiplus;
