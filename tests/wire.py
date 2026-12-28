@@ -605,6 +605,18 @@ def anonymous_tls_hides_everything(p):
     assert not [line for line in p.lines if line.startswith("proof")]  # There is no key to check.
 
 
+@check(["user=ann", "password=apple pie with cream", "protection=2"])
+def encryption_off_yields_to_a_server_that_insists(p):
+    tls_with_certificate(p, ssl.TLSVersion.TLSv1_3, "TLSv1.3")
+
+
+@check(["password=secret12", "protection=2"])
+def encryption_off_prefers_an_open_connection(p):
+    p.version()
+    p.send("BBBB", 3, 19, 18, 2)
+    assert p.get("B") == 2
+
+
 @check(["password=apple pie with cream"])
 def older_anonymous_tls_hides_everything(p):
     p.version()

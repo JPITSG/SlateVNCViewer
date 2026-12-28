@@ -104,18 +104,19 @@ class Negotiation {
 
     // Puts what this viewer prefers first. Types that are missing here are not supported.
     std::uint32_t choose(const std::vector<std::uint32_t>& offered, bool insideTls) {
-        std::vector<std::uint32_t> order;
+        std::vector<std::uint32_t> order, secure;
         const bool encrypt = protection != Protection::Off;
         const bool open = protection != Protection::Required || insideTls;
         const bool named = !login.user.empty();
-        if (encrypt && !insideTls) {
-            order = {VeNCrypt, TlsAuth, X509Open};
+        if (!insideTls) {
+            secure = {VeNCrypt, TlsAuth, X509Open};
             if (named)
-                order.insert(order.end(), {X509Plain, X509Vnc, TlsOpen, TlsPlain, TlsVnc});
+                secure.insert(secure.end(), {X509Plain, X509Vnc, TlsOpen, TlsPlain, TlsVnc});
             else
-                order.insert(order.end(), {X509Vnc, X509Plain, TlsOpen, TlsVnc, TlsPlain});
-            order.insert(order.end(), {Ra2Large, Ra2});
+                secure.insert(secure.end(), {X509Vnc, X509Plain, TlsOpen, TlsVnc, TlsPlain});
+            secure.insert(secure.end(), {Ra2Large, Ra2});
         }
+        if (encrypt) order = secure;
         if (open) {
             order.push_back(Open);
             if (encrypt) order.insert(order.end(), {Ra2LargeOpen, Ra2Open});
@@ -124,9 +125,11 @@ class Negotiation {
             else
                 order.insert(order.end(), {VncAuth, MsLogon2, Apple});
             order.insert(order.end(), {TightAuth, Plain});
+        }
+        if (!encrypt) {
             // The last resort for a server that offers nothing else.
-            if (!encrypt)
-                order.insert(order.end(), {Ra2LargeOpen, Ra2Open, Ra2Large, Ra2, VeNCrypt, TlsAuth});
+            order.insert(order.end(), {Ra2LargeOpen, Ra2Open});
+            order.insert(order.end(), secure.begin(), secure.end());
         }
         for (auto type : order)
             if (std::find(offered.begin(), offered.end(), type) != offered.end()) return type;

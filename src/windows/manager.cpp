@@ -772,7 +772,7 @@ void Manager::paintConnection(Draw& g, const Rect& card) {
     const Text advice = !trimmed(value(GatewayField)).empty() ? L"SSH protects the way to the gateway."
                         : draft.protection == Protection::Required
                             ? L"Only connects if the server can encrypt."
-                        : draft.protection == Protection::Off ? L"Never encrypts. Use a trusted network."
+                        : draft.protection == Protection::Off ? L"Avoids encryption. Use a trusted network."
                                                               : L"Encrypts whenever the server can.";
     g.icon(Lock, lock, y + 181, 15, draft.protection == Protection::Off ? t.muted : t.green);
     g.label({lock + 21, y + 173, end - lock - 21, 31}, advice, Small, t.subtle);
