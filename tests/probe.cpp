@@ -108,6 +108,9 @@ struct Probe final : Viewer {
             }
             out.write(row.data(), std::streamsize(row.size()));
         }
+        out.close();
+        // Before another update, so the order of the lines says what is in the picture.
+        std::cout << "saved" << std::endl;
     }
 };
 
@@ -170,7 +173,6 @@ int main(int argc, char** argv) {
             std::string file;
             words >> file;
             probe.save(file);
-            probe.say("saved");
         }
         if (command == "key") {
             std::uint32_t sym = 0;
