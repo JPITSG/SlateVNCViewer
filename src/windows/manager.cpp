@@ -151,6 +151,11 @@ void Manager::reload() {
             draft.encrypted = p.encrypted;
             draft.place = p.place;
             draft.maximized = p.maximized;
+            // A session was just told whether to remember the password.
+            if (draft.password != p.password) {
+                draft.password = p.password;
+                remember = !p.password.empty();
+            }
             // Show choices from the session here too, unless they were changed here as well.
             if (!changes) edit(p);
         }
