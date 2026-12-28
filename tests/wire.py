@@ -1027,8 +1027,11 @@ def pointer_shapes(p):
     p.expect("^cursor 2 2 0 0$")
     p.update(rectangle(5, 6, 4, 4, 0x574D5664, b"\0\0" + bytes(128)))
     p.expect("^cursor 4 4 5 6$")
-    p.update(rectangle(0, 0, 0, 0, -239))
-    p.expect("^cursor 0 0 0 0$")
+    for w, h in ((0, 0), (0, 5), (5, 0)):  # Without a shape there is no pointer.
+        for encoding, data in ((-239, b""), (-240, b""), (-314, struct.pack(">i", 0)), (0x574D5664, b"\0\0"),
+                               (0x574D5664, b"\1\0")):
+            p.update(rectangle(0, 0, w, h, encoding, data))
+            p.expect(f"^cursor {w} {h} 0 0$")
     p.update(rectangle(11, 12, 0, 0, -232))
     p.expect("^pointer 11 12$")
 

@@ -463,6 +463,7 @@ void Client::alphaCursor(const Rect& r) {
 void Client::vmwareCursor(const Rect& r) {
     if (r.w > 1024 || r.h > 1024) throw Violation("The server sent a pointer that is too large");
     const Byte kind = in->u8();
+    if (kind > 1) throw Violation("The server sent an unknown kind of pointer");
     in->skip(1);
     CursorShape shape{r.w, r.h, r.x, r.y, std::vector<Pixel>(size_t(r.area()))};
     if (kind == 1) {
@@ -470,7 +471,7 @@ void Client::vmwareCursor(const Rect& r) {
             const Byte* p = in->take(4);
             pixel = Pixel(p[3]) << 24 | Pixel(p[0]) << 16 | Pixel(p[1]) << 8 | p[2];
         }
-    } else if (kind == 0) {
+    } else if (!r.empty()) {
         const Converter& c = decoder->converter();
         std::vector<Pixel> keep(shape.pixels.size());
         for (int y = 0; y < r.h; ++y)
@@ -482,8 +483,7 @@ void Client::vmwareCursor(const Rect& r) {
             // Inverting pixels needs the screen below. Black is the closest color.
             shape.pixels[i] = mask == 0 ? 0xff000000 | color : color ? 0xff000000 : 0;
         }
-    } else
-        throw Violation("The server sent an unknown kind of pointer");
+    }
     viewer.cursor(shape);
 }
 
