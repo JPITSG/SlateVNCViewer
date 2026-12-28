@@ -1598,6 +1598,7 @@ class SessionWindow final : public Shell, Viewer {
         pan(p.x, p.y);
     }
     void wheel(int delta, bool sideways) {
+        if (lastX < 0) return; // The mouse was not over the picture yet.
         int& sum = sideways ? wheelX : wheelY;
         if ((sum > 0) != (delta > 0)) sum = 0;
         sum += delta;
