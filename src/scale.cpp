@@ -66,13 +66,12 @@ Pixel blend(const std::uint16_t* sums, const std::uint16_t* weights, int count) 
     sum = _mm_packs_epi32(sum, sum);
     return Pixel(_mm_cvtsi128_si32(_mm_packus_epi16(sum, sum)));
 #else
-    int blue = half, green = half, red = half;
-    for (int k = 0; k < count; ++k, sums += 4) {
-        blue += sums[0] * weights[k];
-        green += sums[1] * weights[k];
-        red += sums[2] * weights[k];
-    }
-    return Pixel(blue >> shift | green >> shift << 8 | red >> shift << 16);
+    int sum[4]{half, half, half, half};
+    for (int k = 0; k < count; ++k)
+        for (int i = 0; i < 4; ++i)
+            sum[i] += sums[k * 4 + i] * weights[k];
+    return Pixel(sum[0] >> shift) | Pixel(sum[1] >> shift) << 8 | Pixel(sum[2] >> shift) << 16 |
+           Pixel(sum[3] >> shift) << 24;
 #endif
 }
 } // namespace

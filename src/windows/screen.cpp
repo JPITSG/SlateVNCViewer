@@ -4,6 +4,7 @@
 #include <d3dcompiler.h>
 #include <dxgi1_5.h>
 #include <cstring>
+#include <optional>
 
 namespace slate {
 namespace {
@@ -42,6 +43,18 @@ struct Constants {
 };
 bool good(HRESULT r) {
     return SUCCEEDED(r);
+}
+// Where the remote pointer goes in the window. The remote screen has this size.
+Rect spot(const Surface::Layout& l, const Surface::Pointer& p, int width, int height) {
+    const auto& s = *p.shape;
+    const double sx = double(l.target.w) / width, sy = double(l.target.h) / height;
+    return {l.target.x + int((p.x - s.x) * sx), l.target.y + int((p.y - s.y) * sy),
+            std::max(1, int(s.w * sx)), std::max(1, int(s.h * sy))};
+}
+// The three colors with this part of their strength, in 1/255.
+Pixel faded(Pixel c, Pixel strength) {
+    const auto part = [&](int shift) { return ((c >> shift & 255) * strength + 127) / 255 << shift; };
+    return part(16) | part(8) | part(0);
 }
 void allowMessages() {
     // Drawing can need an answer from this thread's windows.
@@ -236,10 +249,8 @@ struct Surface::Gpu {
                 const D3D11_SUBRESOURCE_DATA data{s.pixels.data(), UINT(s.w) * 4, 0};
                 arrowShape = texture(s.w, s.h, arrow, arrowView, &data) ? p.shape : nullptr;
             }
-            const double sx = double(l.target.w) / imageW, sy = double(l.target.h) / imageH;
-            const Rect to{l.target.x + int((p.x - s.x) * sx), l.target.y + int((p.y - s.y) * sy),
-                          std::max(1, int(s.w * sx)), std::max(1, int(s.h * sy))};
-            if (arrowShape) quad(to, 1, 1, 1, 1, sprite.get(), arrowView.list(), blend.get());
+            if (arrowShape)
+                quad(spot(l, p, imageW, imageH), 1, 1, 1, 1, sprite.get(), arrowView.list(), blend.get());
         }
         // Zero replaces a frame that still waits, and tearing lets a full screen show it at once.
         const HRESULT shown = chain->Present(0, flags ? DXGI_PRESENT_ALLOW_TEARING : 0);
@@ -306,6 +317,9 @@ struct Surface::Gdi {
         }
     };
     Bitmap image, back;
+    std::shared_ptr<const CursorShape> arrowShape; // The window shows it there.
+    Rect arrowAt;
+    std::vector<Pixel> arrowColors; // Each as strong as it is solid.
 
     void update(const Framebuffer& f, std::span<const Rect> list) {
         GdiFlush();
@@ -330,48 +344,67 @@ struct Surface::Gdi {
         GdiFlush();
         scale(image.pixels, image.w, image.h, back.pixels, back.w, l.target, seen);
     }
-    void arrow(HDC dc, const Layout& l, const Pointer& p) {
-        const auto& s = *p.shape;
-        Bitmap mix;
-        if (!mix.resize(s.w, s.h)) return;
-        for (size_t i = 0; i < s.pixels.size(); ++i) {
-            const Pixel c = s.pixels[i], a = c >> 24;
-            const auto part = [&](int shift) { return ((c >> shift & 255) * a + 127) / 255 << shift; };
-            mix.pixels[i] = a << 24 | part(16) | part(8) | part(0);
+    // Adds the pointer to a part of the buffer.
+    void arrow(const Rect& area) {
+        const Rect seen = intersect(area, arrowAt);
+        std::vector<Pixel> part(size_t(seen.area()));
+        scale(arrowColors.data(), arrowShape->w, arrowShape->h, part.data(), seen.w,
+              {arrowAt.x - seen.x, arrowAt.y - seen.y, arrowAt.w, arrowAt.h}, {0, 0, seen.w, seen.h});
+        GdiFlush();
+        const Pixel* in = part.data();
+        for (int y = seen.y; y < seen.bottom(); ++y) {
+            Pixel* out = back.pixels + size_t(y) * size_t(back.w) + seen.x;
+            for (int x = 0; x < seen.w; ++x, ++in, ++out)
+                *out = *in + faded(*out, 255 - (*in >> 24));
         }
-        const Canvas source(mix);
-        const double sx = double(l.target.w) / image.w, sy = double(l.target.h) / image.h;
-        AlphaBlend(dc, l.target.x + int((p.x - s.x) * sx), l.target.y + int((p.y - s.y) * sy),
-                   std::max(1, int(s.w * sx)), std::max(1, int(s.h * sy)), source.dc, 0, 0, s.w, s.h,
-                   {AC_SRC_OVER, 0, 255, AC_SRC_ALPHA});
     }
     void draw(HWND window, const Layout& l, const Pointer& p, std::span<const Rect> changed, bool all) {
         const Rect whole{0, 0, l.w, l.h};
         if (whole.empty()) return;
         HDC front = GetDC(window);
         std::vector<Rect> parts;
-        if (all || p.shape || !image.handle)
+        const Rect to = p.shape && image.handle ? spot(l, p, image.w, image.h) : Rect{};
+        if (all || !image.handle)
             parts.push_back(whole);
-        else
+        else {
             for (auto& r : changed) {
                 const double sx = double(l.target.w) / image.w, sy = double(l.target.h) / image.h;
                 const int x = l.target.x + int(r.x * sx) - 1, y = l.target.y + int(r.y * sy) - 1;
                 parts.push_back(intersect(whole, {x, y, l.target.x + int(r.right() * sx) + 2 - x,
                                                   l.target.y + int(r.bottom() * sy) + 2 - y}));
             }
-        const bool direct = !p.shape && l.target.w == image.w && l.target.h == image.h;
+            // The new place comes first, so a pointer never disappears on its way.
+            if (overlap(to, arrowAt) && (to != arrowAt || p.shape != arrowShape))
+                parts.push_back(intersect(whole, unite(to, arrowAt)));
+            else if (to != arrowAt)
+                for (auto& r : {to, arrowAt})
+                    parts.push_back(intersect(whole, r));
+        }
+        if (p.shape && p.shape != arrowShape) {
+            arrowColors = p.shape->pixels;
+            for (auto& c : arrowColors)
+                c = faded(c, c >> 24) | (c & 0xff000000);
+        }
+        arrowShape = p.shape;
+        arrowAt = to;
         const Canvas source(image);
-        if (direct)
-            for (auto& r : parts)
+        std::optional<Canvas> buffer;
+        const bool exact = l.target.w == image.w && l.target.h == image.h;
+        for (auto& r : parts) {
+            if (r.empty()) continue;
+            // Nobody should see a place without its pointer.
+            const bool below = overlap(r, to);
+            if (exact && !below) {
                 part(front, source, l, r);
-        else if (back.resize(l.w, l.h)) {
-            const Canvas buffer(back);
-            for (auto& r : parts) {
-                if (r.empty()) continue;
-                part(buffer.dc, source, l, r);
-                if (p.shape && image.handle) arrow(buffer.dc, l, p);
-                BitBlt(front, r.x, r.y, r.w, r.h, buffer.dc, r.x, r.y, SRCCOPY);
+                continue;
             }
+            if (!buffer) {
+                if (!back.resize(l.w, l.h)) continue;
+                buffer.emplace(back);
+            }
+            part(buffer->dc, source, l, r);
+            if (below) arrow(r);
+            BitBlt(front, r.x, r.y, r.w, r.h, buffer->dc, r.x, r.y, SRCCOPY);
         }
         GdiFlush();
         ReleaseDC(window, front);
@@ -453,7 +486,8 @@ void Surface::show(const Pointer& p) {
         if (pointer.shape == p.shape && (!p.shape || (pointer.x == p.x && pointer.y == p.y))) return;
         pointer = p;
     }
-    refresh();
+    wanted |= Moved;
+    settle();
 }
 void Surface::draw(std::span<const Rect> changed, bool all) {
     if (failed || !window) return;
@@ -471,12 +505,12 @@ void Surface::draw(std::span<const Rect> changed, bool all) {
 void Surface::settle() {
     // Whoever draws at the moment does it again for everyone who asked meanwhile.
     while (wanted && guard.try_lock()) {
-        if (wanted.exchange(false)) draw({}, true);
+        if (const int what = wanted.exchange(0)) draw({}, what & Everything);
         guard.unlock();
     }
 }
 void Surface::refresh() {
-    wanted = true;
+    wanted |= Everything;
     settle();
 }
 void Surface::resize(int w, int h) {
@@ -507,7 +541,7 @@ void Surface::prepare(const Framebuffer& f, std::span<const Rect> list) {
 void Surface::update(const Framebuffer& f, std::span<const Rect> list) {
     {
         std::lock_guard lock(guard);
-        if (store(f, list)) draw(fresh.rects(), wanted.exchange(false));
+        if (store(f, list)) draw(fresh.rects(), wanted.exchange(0) & Everything);
         fresh.clear();
     }
     settle();

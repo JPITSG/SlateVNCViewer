@@ -40,7 +40,7 @@ if(WIN32)
       ${CMAKE_CURRENT_BINARY_DIR}/resources.rc)
   target_compile_definitions(SlateVNCViewer PRIVATE SLATE_VERSION=L"${PROJECT_VERSION}")
   target_link_libraries(SlateVNCViewer PRIVATE rfb gdiplus gdi32 user32 shell32 advapi32 crypt32 dwmapi
-      msimg32 imm32 ole32 comdlg32 winmm dxguid)
+      imm32 ole32 comdlg32 winmm dxguid)
   if(MINGW)
     target_link_options(SlateVNCViewer PRIVATE -municode -static -s -Wl,--no-insert-timestamp)
   elseif(MSVC)

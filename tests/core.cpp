@@ -113,7 +113,7 @@ static void testScaling() {
         const bool flat = round % 5 == 0;
         std::vector<Pixel> picture(size_t(w * h)), whole(size_t(width * height), 7);
         for (auto& p : picture)
-            p = flat ? 0xabcdef : random() & 0xffffff;
+            p = flat ? 0x89abcdef : Pixel(random());
         const Rect all{0, 0, width, height}, target{any(100) - 50, any(60) - 30, any(250), any(130)},
             seen = intersect(all, target);
         scale(picture.data(), w, h, whole.data(), width, target, seen);
@@ -127,17 +127,17 @@ static void testScaling() {
                     continue;
                 }
                 const double left = (x - target.x) * sx, top = (y - target.y) * sy;
-                double sum[3]{};
+                double sum[4]{};
                 for (int j = int(top); j < h && j < top + sy; ++j)
                     for (int i = int(left); i < w && i < left + sx; ++i) {
                         const double part = (std::min(left + sx, i + 1.0) - std::max(left, double(i))) *
                                             (std::min(top + sy, j + 1.0) - std::max(top, double(j)));
-                        for (int c = 0; c < 3; ++c)
+                        for (int c = 0; c < 4; ++c)
                             sum[c] += part * (picture[size_t(j * w + i)] >> c * 8 & 255);
                     }
-                for (int c = 0; c < 3; ++c)
+                for (int c = 0; c < 4; ++c)
                     CHECK(std::abs(sum[c] / (sx * sy) - (got >> c * 8 & 255)) < 1);
-                if (flat) CHECK(got == 0xabcdef);
+                if (flat) CHECK(got == 0x89abcdef);
             }
         // Parts fit the whole exactly and leave everything else alone.
         for (int i = 0; i < 10; ++i) {

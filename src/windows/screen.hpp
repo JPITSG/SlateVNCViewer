@@ -50,8 +50,9 @@ class Surface {
     Pointer pointer;
     int width = 0, height = 0; // Of the remote screen.
     Damage fresh;              // Copied, but not drawn.
-    std::atomic<bool> wanted{}, failed{}, starting{}, begun{};
-    std::atomic<int> method{};
+    enum { Moved = 1, Everything = 2 };
+    std::atomic<int> wanted{}, method{}; // The first says what to draw besides changes.
+    std::atomic<bool> failed{}, starting{}, begun{};
     void start(bool useGpu);
     bool store(const Framebuffer&, std::span<const Rect>);
     void draw(std::span<const Rect> changed, bool all);
