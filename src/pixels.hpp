@@ -72,9 +72,18 @@ class Converter {
     void tightLine(const Byte* in, Pixel* out, int count) const;
 };
 
-// Rows of palette entries, one bit or one byte per pixel.
+// Rows of palette entries, one bit for each pixel.
 void expandBits(const Byte* in, Pixel* out, int count, Pixel zero, Pixel one);
-void expandBytes(const Byte* in, Pixel* out, int count, const Pixel* palette);
+// The same with 2, 4 or 8 bits. Up to 16 colors fit into vector registers.
+class Palette {
+    const Pixel* colors;
+    bool small;
+    alignas(16) Byte channels[3][16]; // Blue, green and red.
+
+  public:
+    Palette(const Pixel* colors, int count); // The colors have to stay in place.
+    void row(const Byte* in, Pixel* out, int count, int bits) const;
+};
 // Reverses Tight's gradient filter for a whole rectangle of three-byte pixels.
 void ungradient(const Byte* in, Framebuffer& out, const Rect&);
 void ungradient(const Byte* in, Framebuffer& out, const Rect&, const Converter&);

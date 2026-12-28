@@ -63,8 +63,9 @@ static void testPixels() {
         expandBits(bits.data(), c.data(), n, 5, 9);
         std::vector<Pixel> palette(256);
         for (auto& p : palette)
-            p = random();
-        expandBytes(data.data(), d.data(), n, palette.data());
+            p = random() & 0xffffff;
+        const Bytes bytes(data.begin(), data.begin() + n);
+        Palette(palette.data(), 256).row(bytes.data(), d.data(), n, 8);
         for (int i = 0; i < n; ++i) {
             const Byte* p = data.data() + i * 3;
             CHECK((a[size_t(i)] & 0xffffff) == Pixel(p[0] << 16 | p[1] << 8 | p[2]));
@@ -72,6 +73,29 @@ static void testPixels() {
             CHECK(c[size_t(i)] == (data[size_t(i / 8)] >> (7 - i % 8) & 1 ? 9u : 5u));
             CHECK(d[size_t(i)] == palette[data[size_t(i)]]);
         }
+        // Few colors, with 2, 4 or 8 bits for each pixel.
+        for (int depth = 2; depth <= 8; depth *= 2) {
+            const int each = 8 / depth, colors = depth == 2 ? 4 : 16;
+            Bytes few(data.begin(), data.begin() + (n * depth + 7) / 8);
+            if (depth == 8)
+                for (auto& b : few)
+                    b &= 15;
+            std::vector<Pixel> e(80, 0xaaaaaaaa);
+            Palette(palette.data(), colors).row(few.data(), e.data(), n, depth);
+            for (int i = 0; i < 80; ++i) {
+                const int index =
+                    i < n ? few[size_t(i / each)] >> ((each - 1 - i % each) * depth) & (colors - 1) : 0;
+                CHECK(e[size_t(i)] == (i < n ? palette[size_t(index)] : 0xaaaaaaaa));
+            }
+        }
+        // A rectangle of one color leaves its surroundings alone.
+        Framebuffer screen;
+        screen.resize(80, 3);
+        screen.fill(screen.bounds(), 7);
+        screen.fill({5, 1, n, 1}, 9);
+        for (int y = 0; y < 3; ++y)
+            for (int x = 0; x < 80; ++x)
+                CHECK(*screen.at(x, y) == (y == 1 && x >= 5 && x < 5 + n ? 9u : 7u));
         for (size_t i = size_t(n); i < 80; ++i)
             CHECK(a[i] == 0xaaaaaaaa && b[i] == 0xaaaaaaaa && c[i] == 0xaaaaaaaa && d[i] == 0xaaaaaaaa);
     }

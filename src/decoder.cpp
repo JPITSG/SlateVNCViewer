@@ -160,17 +160,14 @@ class Mosaic {
         if (packed) {
             const int bits = depth(colors);
             const size_t stride = size_t(tile.w * bits + 7) / 8;
+            const Palette list(palette, colors);
             for (int row = 0; row < tile.h; ++row) {
                 const Byte* p = in.take(stride);
                 Pixel* to = screen.at(tile.x, tile.y + row);
                 if (bits == 1)
                     expandBits(p, to, tile.w, palette[0], palette[1]);
-                else if (bits == 2)
-                    for (int i = 0; i < tile.w; ++i)
-                        to[i] = palette[p[i / 4] >> (6 - i % 4 * 2) & 3];
                 else
-                    for (int i = 0; i < tile.w; ++i)
-                        to[i] = palette[p[i / 2] >> (4 - i % 2 * 4) & 15];
+                    list.row(p, to, tile.w, bits);
             }
             return;
         }
@@ -215,6 +212,7 @@ struct Decoder::Job {
     unsigned resets = 0;
     int stream = -1; // Where its data comes from, if that is compressed.
     size_t size = 0; // Of the data once expanded.
+    int colors = 0;  // How many of the palette count.
     Bytes data;
     Pixel palette[256]{};
     bool blocks(const Job& later) const {
@@ -264,6 +262,7 @@ Decoder::Job& Decoder::fresh(const Rect& area, int kind) {
     job.streams = job.resets = 0;
     job.stream = -1;
     job.size = 0;
+    job.colors = 0;
     job.data.clear();
     return job;
 }
@@ -435,6 +434,7 @@ void Decoder::loop() {
 void Decoder::paint(const Job& job, const Byte* data, int from, int count) {
     const Rect& r = job.area;
     const size_t stride = job.size / size_t(r.h);
+    const Palette palette(job.palette, job.colors);
     for (int y = r.y + from; count--; ++y, data += stride) {
         Pixel* to = screen.at(r.x, y);
         switch (job.kind) {
@@ -448,7 +448,7 @@ void Decoder::paint(const Job& job, const Byte* data, int from, int count) {
             expandBits(data, to, r.w, job.palette[0], job.palette[1]);
             break;
         case Job::Indexed:
-            expandBytes(data, to, r.w, job.palette);
+            palette.row(data, to, r.w, 8);
             break;
         default:
             break;
@@ -690,7 +690,7 @@ Rect Decoder::tight(const Rect& r, bool final) {
     if (kind & 4) {
         const Byte filter = in.u8();
         if (filter == 1) {
-            const int colors = in.u8() + 1;
+            const int colors = job.colors = in.u8() + 1;
             const Byte* p = in.take(size_t(colors) * size);
             for (int i = 0; i < colors; ++i)
                 job.palette[i] = pixels.tight(p + size_t(i) * size);
