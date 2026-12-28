@@ -536,6 +536,16 @@ def vencrypt(p, kind, context=None):
         p.encrypt(context)
 
 
+@check(["user=ann", "password=apple pie with cream"])
+def vencrypt_inside_itself_ends_the_session(p):
+    p.version()
+    p.send("BB", 1, 19)
+    # The only kind is VeNCrypt again. Following that would never end.
+    p.send(struct.pack(">BBBBI", 0, 2, 0, 1, 19) * 9)
+    p.expect("^ended The server offers no usable encryption$")
+    assert p.read(3) == bytes([19, 0, 2]) and p.wire.receive() == b""
+
+
 def plain_login(p):
     assert p.get("II") == (3, 20) and p.read(23) == b"annapple pie with cream"
 

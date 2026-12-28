@@ -289,11 +289,12 @@ class Negotiation {
         if (major == 0 && minor < 2) throw Closed("This server's encryption is too old");
         send(Packet().u8(0).u8(2));
         if (in.u8()) throw Closed("The server turned down its own kind of encryption");
-        const int count = in.u8();
-        if (!count) throw Closed("The server offers no usable encryption");
         std::vector<std::uint32_t> offered;
-        for (int i = 0; i < count; ++i)
-            offered.push_back(in.u32());
+        for (int count = in.u8(); count > 0; --count)
+            if (const std::uint32_t type = in.u32();
+                type != VeNCrypt) // Inside itself, it could go on forever.
+                offered.push_back(type);
+        if (offered.empty()) throw Closed("The server offers no usable encryption");
         const std::uint32_t type = choose(offered, false);
         send(Packet().u32(type));
         if (type >= TlsOpen && type <= X509Plain) {
