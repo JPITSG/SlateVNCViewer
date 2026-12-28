@@ -182,6 +182,7 @@ void Client::stream(Packet& out, bool on) {
 
 void Client::loop() {
     decoder->arrived = [this](const Rect& r) { changed(r); };
+    link->pause = [this] { prepare(); };
     link->idle = [this] {
         changed({});
         if (fences && !hidden && Clock::now() >= nextPing) ping();
@@ -307,13 +308,24 @@ void Client::update() {
 // A slow update appears piece by piece.
 void Client::changed(const Rect& r) {
     damage.add(r);
-    if (!damage.empty() && Clock::now() - lastShown > 60ms) present();
+    unseen += r.area();
+    if ((ready || !damage.empty()) && Clock::now() - lastShown > 60ms) present();
+}
+// Hands over large parts while the rest is on its way, so there is less to do at the end.
+void Client::prepare() {
+    if (unseen < 128 * 1024 || !decoder->finished()) return;
+    viewer.prepared(screen, damage.rects());
+    damage.clear();
+    unseen = 0;
+    ready = true;
 }
 void Client::present() {
     decoder->finish();
-    if (damage.empty()) return;
+    if (damage.empty() && !ready) return;
     viewer.updated(screen, damage.rects());
     damage.clear();
+    unseen = 0;
+    ready = false;
     lastShown = Clock::now();
 }
 // Picks a JPEG quality that suits the network, unless the user chose one.

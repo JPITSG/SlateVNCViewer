@@ -1,5 +1,6 @@
 #pragma once
 #include "controls.hpp"
+#include "damage.hpp"
 #include <atomic>
 #include <thread>
 
@@ -31,7 +32,8 @@ class Surface {
     void refresh(); // Never waits, so the window stays responsive.
     void resize(int width, int height);
     void update(const Framebuffer&, std::span<const Rect>);
-    bool copy(Framebuffer&); // What is on the screen.
+    void prepare(const Framebuffer&, std::span<const Rect>); // Shows with the next update().
+    bool copy(Framebuffer&);                                 // What is on the screen.
     bool accelerated() const { return method == 1; }
 
   private:
@@ -47,8 +49,10 @@ class Surface {
     Layout wished;
     Pointer pointer;
     int width = 0, height = 0; // Of the remote screen.
+    Damage fresh;              // Copied, but not drawn.
     std::atomic<bool> wanted{}, failed{}, starting{};
     std::atomic<int> method{};
+    bool store(const Framebuffer&, std::span<const Rect>);
     void draw(std::span<const Rect> changed, bool all);
     void fail();
     void settle();

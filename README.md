@@ -58,7 +58,7 @@ Fill in **SSH gateway** as `user@host` or `user@host:port` to reach a server thr
 - Input leaves right away from the thread that receives it, and never waits for a picture.
 - The network thread decodes, uploads and presents by itself with Direct3D 11. It does not wait for the user interface or the vertical blank. If there is no usable graphics card, it draws with GDI.
 - Where the server supports it, updates arrive without a request for each. Otherwise, the viewer asks for the next update before it decodes the current one.
-- Large rectangles are decoded while they arrive, and several at once on up to eight threads. Updates that take longer than 60 ms appear piece by piece.
+- Large rectangles are decoded while they arrive, and several at once on up to eight threads. Finished parts move to the graphics card while the rest is still on its way. Updates that take longer than 60 ms appear piece by piece.
 - The local pointer follows your hand immediately, with the shape that the server sends.
 
 See [what was measured](docs/testing.md#measurements).

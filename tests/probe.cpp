@@ -44,11 +44,19 @@ struct Probe final : Viewer {
     }
     void updated(const Framebuffer& f, std::span<const Rect> list) override {
         std::lock_guard lock(guard);
+        store(f, list);
+        ++changed;
+        if (!quiet) std::cout << "update " << list.size() << std::endl;
+    }
+    void prepared(const Framebuffer& f, std::span<const Rect> list) override {
+        std::lock_guard lock(guard);
+        store(f, list);
+        if (!quiet) std::cout << "prepared " << list.size() << std::endl;
+    }
+    void store(const Framebuffer& f, std::span<const Rect> list) {
         for (auto& r : list)
             for (int y = r.y; y < r.bottom(); ++y)
                 std::copy_n(f.at(r.x, y), r.w, copy.at(r.x, y));
-        ++changed;
-        if (!quiet) std::cout << "update " << list.size() << std::endl;
     }
     void cursor(const CursorShape& c) override {
         say("cursor " + std::to_string(c.w) + " " + std::to_string(c.h) + " " + std::to_string(c.x) + " " +

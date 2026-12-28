@@ -483,14 +483,24 @@ void Surface::resize(int w, int h) {
     }
     settle();
 }
+bool Surface::store(const Framebuffer& f, std::span<const Rect> list) {
+    if (failed || f.width() != width || f.height() != height) return false;
+    if (gpu && gpu->image) gpu->update(f, list);
+    if (gdi && gdi->image.handle) gdi->update(f, list);
+    for (auto& r : list)
+        fresh.add(r);
+    return true;
+}
+void Surface::prepare(const Framebuffer& f, std::span<const Rect> list) {
+    std::lock_guard lock(guard);
+    // The graphics card starts to fetch the pixels now, not when it has to draw them.
+    if (store(f, list) && gpu) gpu->context->Flush();
+}
 void Surface::update(const Framebuffer& f, std::span<const Rect> list) {
     {
         std::lock_guard lock(guard);
-        if (!failed && f.width() == width && f.height() == height) {
-            if (gpu && gpu->image) gpu->update(f, list);
-            if (gdi && gdi->image.handle) gdi->update(f, list);
-            draw(list, wanted.exchange(false));
-        }
+        if (store(f, list)) draw(fresh.rects(), wanted.exchange(false));
+        fresh.clear();
     }
     settle();
 }

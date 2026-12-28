@@ -282,6 +282,9 @@ class SessionWindow final : public Shell, Viewer {
         surface.update(f, changed);
         if (!first.exchange(true)) PostMessageW(hwnd, firstEvent, 0, 0);
     }
+    void prepared(const Framebuffer& f, std::span<const Rect> changed) override {
+        surface.prepare(f, changed);
+    }
     void cursor(const CursorShape& s) override {
         auto next = std::make_shared<const CursorShape>(s);
         {

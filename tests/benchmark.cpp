@@ -29,12 +29,16 @@ struct Bench final : Viewer {
         std::lock_guard lock(guard);
         area = std::int64_t(w) * h;
     }
-    void updated(const Framebuffer&, std::span<const Rect> changed) override {
+    void updated(const Framebuffer& f, std::span<const Rect> changed) override {
+        prepared(f, changed);
+        std::lock_guard lock(guard);
+        ready = true;
+        shown.notify_all();
+    }
+    void prepared(const Framebuffer&, std::span<const Rect> changed) override {
         std::lock_guard lock(guard);
         for (auto& r : changed)
             missing -= std::int64_t(r.w) * r.h;
-        ready = true;
-        shown.notify_all();
     }
     void cursor(const CursorShape&) override {}
     void pointerMoved(int, int) override {}

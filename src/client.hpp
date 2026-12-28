@@ -44,6 +44,8 @@ class Viewer : public Guard {
     virtual void resized(int width, int height) = 0;
     // Shows the changed parts. The image stays untouched until this returns.
     virtual void updated(const Framebuffer&, std::span<const Rect> changed) = 0;
+    // Parts of a large update that are ready before the rest. updated() shows them later.
+    virtual void prepared(const Framebuffer&, std::span<const Rect> changed) = 0;
     virtual void cursor(const CursorShape&) = 0;
     virtual void pointerMoved(int x, int y) = 0;      // By the server or another viewer.
     virtual void copied(const std::string& text) = 0; // UTF-8 with \n line ends.
@@ -60,7 +62,9 @@ class Client {
     std::unique_ptr<Reader> in;
     Framebuffer screen;
     std::unique_ptr<Decoder> decoder;
-    Damage damage;
+    Damage damage;           // What the viewer does not have yet.
+    std::int64_t unseen = 0; // About how many pixels that is.
+    bool ready = false;      // It has parts that it does not show yet.
     Format format, serverFormat;
     std::atomic<bool> stop{}, active{}, hidden{};
 
@@ -94,6 +98,7 @@ class Client {
     void loop();
     void update();
     void changed(const Rect&);
+    void prepare();
     void present();
     void tune(std::uint64_t bytes, double seconds);
     void encodings(Packet&);

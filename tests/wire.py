@@ -446,6 +446,21 @@ def slow_rectangle_appears_early(p):
 
 
 @check()
+def large_update_gets_prepared(p):
+    p.open()
+    p.update(rectangle(0, 0, 1024, 512, SIZE))
+    p.expect("^size")
+    rows = [struct.pack("<I", y * 257) * 1024 for y in range(512)]
+    p.send(struct.pack(">BxH", 0, 2) + rectangle(0, 0, 1024, 300, 0) + b"".join(rows[:300]))
+    p.expect("^prepared")  # It does not wait for the rest.
+    p.send(rectangle(0, 300, 1024, 212, 0) + b"".join(rows[300:]))
+    p.expect("^update")
+    width, height, picture = p.picture()
+    assert (width, height) == (1024, 512)
+    assert picture == b"".join((y * 257).to_bytes(3, "big") * 1024 for y in range(512))
+
+
+@check()
 def streaming(p):
     p.open()
     assert {FENCE, CU} <= set(p.offered)

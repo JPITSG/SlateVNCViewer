@@ -88,5 +88,6 @@ class Decoder {
     std::function<void(const Rect&)> arrived;
     // Waits until every rectangle read so far is on the screen.
     void finish();
+    bool finished() const { return !open.load(std::memory_order_acquire); }
 };
 } // namespace slate

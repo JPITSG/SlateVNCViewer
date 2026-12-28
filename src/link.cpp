@@ -203,6 +203,7 @@ void Link::pump(int timeout) {
         sending = !out.empty();
     }
     if (stopping) throw Closed("Disconnected");
+    if (pause) pause();
     if (!socket.wait(sending, timeout) && idle) idle();
 }
 size_t Link::read(Byte* to, size_t max) {

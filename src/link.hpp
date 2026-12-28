@@ -48,9 +48,10 @@ class Link final : public Source {
     bool cancelled() const { return stopping; }
     // Whether earlier messages still wait for the network.
     bool congested() const { return full; }
-    // While reading waits longer than this many milliseconds, it calls "idle".
+    // Reading calls "pause" before it waits, and "idle" when that takes longer than
+    // this many milliseconds.
     int patience = -1;
-    std::function<void()> idle;
+    std::function<void()> pause, idle;
     Socket& raw() { return socket; }
     std::uint64_t received() const { return bytesIn; }
     std::uint64_t transmitted() const { return bytesOut; }
