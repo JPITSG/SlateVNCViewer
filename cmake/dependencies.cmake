@@ -15,15 +15,23 @@ if(CMAKE_TOOLCHAIN_FILE)
   list(APPEND deps_args "-DCMAKE_TOOLCHAIN_FILE=${toolchain}")
 endif()
 function(slate_static name)
-  cmake_parse_arguments(D "" "URL;HASH" "ARGS;LIBS" ${ARGN})
+  cmake_parse_arguments(D "" "URL;HASH" "ARGS;LIBS;PARTS" ${ARGN})
   set(prefix "${CMAKE_BINARY_DIR}/deps/${name}")
   set(files "")
   foreach(lib IN LISTS D_LIBS)
     list(APPEND files "${prefix}/lib/${CMAKE_STATIC_LIBRARY_PREFIX}${lib}${CMAKE_STATIC_LIBRARY_SUFFIX}")
   endforeach()
+  set(install "")
+  foreach(part IN LISTS D_PARTS)
+    list(APPEND install COMMAND "${CMAKE_COMMAND}" --install "<BINARY_DIR>/${part}" --config "$<CONFIG>")
+  endforeach()
+  if(install)
+    list(POP_FRONT install)
+    list(PREPEND install INSTALL_COMMAND)
+  endif()
   ExternalProject_Add(${name}_build URL "${D_URL}" URL_HASH "SHA256=${D_HASH}" PREFIX "${prefix}"
     INSTALL_DIR "${prefix}" CMAKE_ARGS ${deps_args} ${D_ARGS} BUILD_BYPRODUCTS ${files}
-    UPDATE_DISCONNECTED ON)
+    UPDATE_DISCONNECTED ON ${install})
   file(MAKE_DIRECTORY "${prefix}/include")
   add_library(slate_${name} INTERFACE)
   add_dependencies(slate_${name} ${name}_build)
@@ -32,10 +40,12 @@ function(slate_static name)
   set(${name}_SOURCE "${prefix}/src/${name}_build" PARENT_SCOPE)
 endfunction()
 
+# Installing all of LibreSSL would also put sample settings into OPENSSLDIR, outside of the build folder.
 slate_static(tls
   URL https://ftp.openbsd.org/pub/OpenBSD/LibreSSL/libressl-4.4.1.tar.gz
   HASH 290cdf1b53c086255dc302f118b98602a444e9ae6d11e9bfdd8c9b1b60aa3a22
   LIBS ssl crypto
+  PARTS include crypto ssl
   ARGS -DLIBRESSL_APPS=OFF -DLIBRESSL_TESTS=OFF -DENABLE_NC=OFF -DBUILD_SHARED_LIBS=OFF
        -DOPENSSLDIR=/nonexistent)
 if(WIN32)
