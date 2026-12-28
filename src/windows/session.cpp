@@ -1451,10 +1451,11 @@ class SessionWindow final : public Shell, Viewer {
         }
         const bool down = m.message == WM_KEYDOWN || m.message == WM_SYSKEYDOWN;
         const bool up = m.message == WM_KEYUP || m.message == WM_SYSKEYUP;
-        if (down && int(m.wParam) == swallowed) return true;
-        if (up && int(m.wParam) == swallowed) {
-            swallowed = 0;
-            return true;
+        if ((down || up) && int(m.wParam) == swallowed) {
+            // A new press means that a menu or another window saw how the last one ended.
+            const bool more = down && m.lParam & 1 << 30;
+            if (!more) swallowed = 0;
+            if (more || up) return true;
         }
         if (down && shortcut(UINT(m.wParam))) return true;
         if (typed && !down && !up && m.message != WM_CHAR) return true;
