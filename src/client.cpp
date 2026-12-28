@@ -277,6 +277,7 @@ void Client::update() {
     // Ask for the next update before decoding this one, so the server never waits.
     if (!streaming && !hidden && pace.answered(milliseconds(updateStarted.time_since_epoch()))) ask();
     for (unsigned i = 0; i < count; ++i) {
+        in->check(); // A few bytes can mean a lot of work, and thousands of them may have arrived.
         const Rect r = in->rect();
         const std::int32_t encoding = in->s32();
         if (encoding == LastRect) break;

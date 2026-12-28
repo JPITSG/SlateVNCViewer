@@ -720,6 +720,7 @@ Rect Decoder::rre(const Rect& r, bool compact) {
     const std::uint32_t count = in.u32();
     const size_t size = size_t(pixels.size());
     screen.fill(r, pixels.pixel(in.take(size)));
+    std::int64_t effort = 0;
     for (std::uint32_t i = 0; i < count; ++i) {
         const Byte* p = in.take(size + (compact ? 4 : 8));
         const Pixel color = pixels.pixel(p);
@@ -730,6 +731,10 @@ Rect Decoder::rre(const Rect& r, bool compact) {
         const Rect to{r.x + part.x, r.y + part.y, part.w, part.h};
         if (!r.contains(to)) throw Violation("The server sent a rectangle outside the screen");
         screen.fill(to, color);
+        if ((effort += to.area()) > 1 << 26) {
+            in.check();
+            effort = 0;
+        }
     }
     return r;
 }

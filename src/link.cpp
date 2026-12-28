@@ -210,14 +210,14 @@ bool Link::catchUp() {
 // Sleeps until something happens.
 void Link::pump(int timeout) {
     const bool sending = catchUp();
-    if (stopping) throw Closed("Disconnected");
+    check();
     if (failure) throw Closed(failure);
     if (pause) pause();
     if (!socket.wait(sending, timeout) && idle) idle();
 }
 size_t Link::read(Byte* to, size_t max) {
     for (;;) {
-        if (stopping) throw Closed("Disconnected");
+        check();
         // Also while there always is more to read, or input would wait for a break.
         catchUp();
         const int n = receive(to, max);

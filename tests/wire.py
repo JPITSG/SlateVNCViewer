@@ -259,6 +259,14 @@ def rectangle(x, y, w, h, encoding, data=b""):
     return struct.pack(">HHHHi", x, y, w, h, encoding) + data
 
 
+def flood(p, data):
+    """Sends more than the viewer takes before it hangs up."""
+    try:
+        p.socket.sendall(data)
+    except OSError:
+        pass
+
+
 def solid(color, w=W, h=H, x=0, y=0):
     return rectangle(x, y, w, h, 0, struct.pack("<I", color) * (w * h))
 
@@ -985,6 +993,34 @@ def unknown_encoding_ends_the_session(p):
     p.open()
     p.update(rectangle(0, 0, 8, 8, 1234))
     p.expect("^ended The server used an encoding that was not offered$")
+
+
+@check(["quiet"])
+def disconnects_in_the_middle_of_hard_work(p):
+    p.open()
+    w, h = 3840, 2160
+    p.update(rectangle(0, 0, w, h, SIZE))
+    p.expect("^size")
+    # Moves the whole screen by one line for each 16 bytes.
+    copies = struct.pack(">BxH", 0, 60000) + rectangle(0, 0, w, h - 1, 1, struct.pack(">HH", 0, 1)) * 60000
+    threading.Thread(target=flood, args=(p, copies), daemon=True).start()
+    time.sleep(0.2)
+    p.say("quit")
+    p.probe.wait(5)
+
+
+@check(["quiet"])
+def disconnects_in_the_middle_of_one_rectangle(p):
+    p.open()
+    w, h = 3840, 2160
+    p.update(rectangle(0, 0, w, h, SIZE))
+    p.expect("^size")
+    # Fills the whole screen for each 12 bytes.
+    fills = rectangle(0, 0, w, h, 2, struct.pack(">II", 60000, 0)) + struct.pack(">IHHHH", 1, 0, 0, w, h) * 60000
+    threading.Thread(target=flood, args=(p, struct.pack(">BxH", 0, 1) + fills), daemon=True).start()
+    time.sleep(0.2)
+    p.say("quit")
+    p.probe.wait(5)
 
 
 @check(["stay"])

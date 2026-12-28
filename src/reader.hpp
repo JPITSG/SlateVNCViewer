@@ -21,6 +21,8 @@ class Source {
     virtual ~Source() = default;
     // Waits for at least one byte. Throws Closed when there will not be any.
     virtual size_t read(Byte* to, size_t max) = 0;
+    // Throws Closed when nobody needs what already arrived.
+    virtual void check() {}
 };
 
 // Reads numbers and blocks. Large blocks go straight to where they are needed.
@@ -45,6 +47,7 @@ class Reader {
 
   public:
     explicit Reader(Source& s) : source(s) {}
+    void check() { source.check(); }
     // Bytes that arrived already.
     size_t buffered() const { return end - begin; }
     std::uint64_t received() const { return count; }

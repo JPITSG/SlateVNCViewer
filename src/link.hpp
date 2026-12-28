@@ -54,6 +54,9 @@ class Link final : public Source {
     explicit Link(Socket);
     ~Link();
     size_t read(Byte*, size_t) override;
+    void check() override {
+        if (stopping) throw Closed("Disconnected");
+    }
     void write(View);
     // Ends reading and writing from any thread.
     void cancel();
