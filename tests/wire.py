@@ -952,6 +952,18 @@ def hidden_viewer_stops_asking(p):
 
 
 @check()
+def repaints_without_the_server(p):
+    p.open()
+    p.update(solid(0x123456))
+    p.expect("^update 1$")
+    p.until(3)
+    p.say("repaint")
+    p.expect("^update 1$")
+    p.say("key 115")
+    assert p.message() == (4, (1, 115))  # Nothing else went to the server.
+
+
+@check()
 def resizing(p):
     p.open()
     p.update(rectangle(0, 0, 40, 30, SIZE))

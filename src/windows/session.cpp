@@ -242,7 +242,8 @@ class SessionWindow final : public Shell, Viewer {
     WINDOWPLACEMENT before{};
     unsigned buttons{};
     int lastX = -1, lastY = -1, wheelX{}, wheelY{}, spin{}, retries{}, swallowed{};
-    ULONGLONG movedAt{}, liveSince{}, retryAt{}, connectedAt{}, barUntil{}, blurredAt{}, sampledAt{};
+    ULONGLONG movedAt{}, liveSince{}, retryAt{}, connectedAt{}, barUntil{}, blurredAt{}, sampledAt{},
+        troubleAt{};
     Statistics previous;
     HCURSOR arrow{};
     CursorShape cursorNow = dotShape();
@@ -1633,10 +1634,15 @@ class SessionWindow final : public Shell, Viewer {
         case pictureEvent:
             pictureTaken(HBITMAP(wp), reinterpret_cast<const wchar_t*>(lp));
             return 0;
-        case surfaceEvent:
-            gpu = false; // For this window only.
+        case surfaceEvent: {
+            // A graphics card can lose everything, for example when it gets a new driver. That is
+            // worth another start. If it did not work at all or fails again soon, GDI takes over.
+            const auto now = GetTickCount64();
+            gpu = surface.accelerated() && now - std::exchange(troubleAt, now) > 30000;
+            note(gpu ? L"The graphics card starts again" : L"Drawing without the graphics card");
             replaceScreen();
             return 0;
+        }
         case WM_TIMER:
             if (wp == tickTimer) tick();
             if (wp == spinTimer) {
@@ -1805,7 +1811,7 @@ class SessionWindow final : public Shell, Viewer {
         layout();
         if (state != State::Live) return;
         ShowWindow(screen, SW_SHOWNA);
-        client->refresh();
+        client->repaint();
     }
     void keepPlace() {
         WINDOWPLACEMENT now{};

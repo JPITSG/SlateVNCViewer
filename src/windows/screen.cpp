@@ -393,8 +393,8 @@ void Surface::attach(HWND h, bool useGpu) {
     failed = false;
     starting = true;
     // Starting Direct3D takes a while. The connection does not wait for it.
-    std::atomic<bool> begun{};
-    starter = std::jthread([this, useGpu, &begun] {
+    begun = false;
+    starter = std::jthread([this, useGpu] {
         std::lock_guard lock(guard);
         begun = true;
         begun.notify_one();
@@ -412,7 +412,7 @@ void Surface::attach(HWND h, bool useGpu) {
         }
         if (!gpu) gdi = std::make_unique<Gdi>();
         method = gpu ? 1 : 2;
-        if (width && height && !(gpu ? gpu->resize(width, height) : gdi->image.resize(width, height))) fail();
+        fit();
         draw({}, true);
         starting = false;
     });
@@ -431,6 +431,13 @@ void Surface::detach() {
     window = nullptr;
     method = 0;
     guard.unlock();
+}
+// Makes room for the remote screen. Without enough memory for it, GDI shows nothing until
+// the size changes.
+void Surface::fit() {
+    if (width <= 0 || height <= 0) return;
+    if (gdi) failed = !gdi->image.resize(width, height);
+    if (gpu && !gpu->resize(width, height)) fail();
 }
 void Surface::fail() {
     if (!failed.exchange(true)) trouble();
@@ -479,7 +486,7 @@ void Surface::resize(int w, int h) {
         std::lock_guard lock(guard);
         width = w;
         height = h;
-        if (w > 0 && h > 0 && ((gpu && !gpu->resize(w, h)) || (gdi && !gdi->image.resize(w, h)))) fail();
+        fit();
     }
     settle();
 }

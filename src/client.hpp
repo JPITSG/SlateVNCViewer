@@ -63,9 +63,10 @@ class Client {
     std::unique_ptr<Reader> in;
     Framebuffer screen;
     std::unique_ptr<Decoder> decoder;
-    Damage damage;           // What the viewer does not have yet.
-    std::int64_t unseen = 0; // About how many pixels that is.
-    bool ready = false;      // It has parts that it does not show yet.
+    Damage damage;             // What the viewer does not have yet.
+    std::int64_t unseen = 0;   // About how many pixels that is.
+    bool ready = false;        // It has parts that it does not show yet.
+    std::atomic<bool> again{}; // It lost everything.
     Format format, serverFormat;
     std::atomic<bool> stop{}, active{}, hidden{};
 
@@ -140,7 +141,8 @@ class Client {
     // Offers text to the server. Returns false if it is too long for that.
     bool copy(const std::string& text);
     static constexpr size_t maxText = 16 << 20;
-    void refresh();
+    void refresh();          // Asks the server for everything.
+    void repaint();          // Hands over the whole image again, without the server.
     void show(bool visible); // Pauses updates while nobody can see them.
     void prefer(Quality, std::int32_t encoding);
     bool canResize() const { return resizable; }

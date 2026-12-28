@@ -186,7 +186,10 @@ void Client::stream(Packet& out, bool on) {
 
 void Client::loop() {
     decoder->arrived = [this](const Rect& r) { changed(r); };
-    link->pause = [this] { prepare(); };
+    link->pause = [this] {
+        if (between && again) present();
+        prepare();
+    };
     link->drained = [this] { settlePointer(); };
     link->idle = [this] {
         changed({});
@@ -341,6 +344,7 @@ void Client::prepare() {
 }
 void Client::present() {
     decoder->finish();
+    if (again.exchange(false)) damage.add({0, 0, screen.width(), screen.height()});
     if (damage.empty() && !ready) return;
     viewer.updated(screen, damage.rects());
     damage.clear();
@@ -638,6 +642,10 @@ void Client::refresh() {
     Packet out;
     request(out, false);
     link->write(out);
+}
+void Client::repaint() {
+    again = true;
+    if (active) link->raw().wake();
 }
 void Client::show(bool visible) {
     if (hidden.exchange(!visible) == !visible || !active) return;

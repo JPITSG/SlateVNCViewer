@@ -1,6 +1,6 @@
 // A viewer without a window for the tests. It prints what happens and follows commands
 // from standard input: "save FILE", "key SYM", "move X Y BUTTONS", "copy TEXT", "resize W H",
-// "wait MS", "stats", "hide", "show", "quality N ENCODING" and "quit".
+// "wait MS", "stats", "hide", "show", "refresh", "repaint", "quality N ENCODING" and "quit".
 #include "client.hpp"
 #include <cstdlib>
 #include <fstream>
@@ -170,6 +170,7 @@ int main(int argc, char** argv) {
         if (command == "hide") client.show(false);
         if (command == "show") client.show(true);
         if (command == "refresh") client.refresh();
+        if (command == "repaint") client.repaint();
         if (command == "quality") {
             int q = 0, e = -1;
             words >> q >> e;

@@ -50,10 +50,11 @@ class Surface {
     Pointer pointer;
     int width = 0, height = 0; // Of the remote screen.
     Damage fresh;              // Copied, but not drawn.
-    std::atomic<bool> wanted{}, failed{}, starting{};
+    std::atomic<bool> wanted{}, failed{}, starting{}, begun{};
     std::atomic<int> method{};
     bool store(const Framebuffer&, std::span<const Rect>);
     void draw(std::span<const Rect> changed, bool all);
+    void fit();
     void fail();
     void settle();
 };
