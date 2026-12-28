@@ -430,9 +430,11 @@ bool Shell::translate(MSG& msg) {
     }
     if (msg.wParam == VK_RETURN || (msg.wParam == VK_SPACE && owner == hwnd)) {
         if (msg.lParam & (1L << 30)) return true;
-        if (owner == hwnd && focus)
-            action(focus);
-        else if (msg.wParam == VK_RETURN)
+        if (owner == hwnd && focus) {
+            // The control can have disappeared since then, or be of no use at the moment.
+            if (std::any_of(hits.begin(), hits.end(), [this](const Hit& h) { return h.id == focus; }))
+                action(focus);
+        } else if (msg.wParam == VK_RETURN)
             enter();
         return true;
     }

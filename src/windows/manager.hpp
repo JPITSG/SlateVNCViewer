@@ -72,7 +72,8 @@ class Manager final : public Shell {
     bool store();
     void connect(Profile);
     void remove();
-    void rowMenu(int index, POINT);
+    const Profile* behind(int id) const;
+    void rowMenu(Profile, POINT);
     void encryptionMenu();
     void qualityMenu();
     void import();

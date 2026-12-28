@@ -124,12 +124,25 @@ void Manager::filter() {
         if (matches(all[size_t(i)], words)) shown.push_back(i);
     firstRow = 0;
 }
+// The connection of a row or of its button. It can be gone by the time that somebody clicks there.
+const Profile* Manager::behind(int id) const {
+    const int index = id - (id >= RowConnect ? RowConnect : Row);
+    return index >= 0 && index < int(shown.size()) ? &all[size_t(shown[size_t(index)])] : nullptr;
+}
 // The registry may have changed because of a session.
 void Manager::reload() {
+    const Profile* there = behind(focus);
+    const Text focused = there ? there->id : Text();
     all = loadProfiles();
     const int before = firstRow;
     filter();
     firstRow = before;
+    // The focus stays with its connection, wherever that is now.
+    if (const int kind = focus >= RowConnect ? RowConnect : Row; focus >= Row) {
+        focus = 0;
+        for (int i = 0; i < int(shown.size()); ++i)
+            if (all[size_t(shown[size_t(i)])].id == focused) focus = kind + i;
+    }
     for (auto& p : all)
         if (p.id == draft.id && !draft.id.empty()) {
             draft.used = p.used;
@@ -278,8 +291,7 @@ void Manager::showRow() {
         if (!draft.id.empty() && all[size_t(shown[size_t(i)])].id == draft.id)
             firstRow = std::clamp(firstRow, std::max(0, i - maxRows + 1), i);
 }
-void Manager::rowMenu(int index, POINT at) {
-    const Profile p = all[size_t(index)];
+void Manager::rowMenu(const Profile p, POINT at) {
     edit(p);
     enum { Open = 1, Watch, Full, Copied, Duplicate, Delete };
     const int chosen = menu(hwnd, {at.x, at.y - px(4), at.x, at.y - px(4)}, false,
@@ -411,13 +423,14 @@ void Manager::help() {
 }
 
 void Manager::action(int id) {
-    if (id >= RowConnect) {
-        const auto& p = all[size_t(shown[size_t(id - RowConnect)])];
-        if (raiseSession(p.id)) return;
-        if (p.id != draft.id) edit(p);
+    if (id >= Row) {
+        const Profile* p = behind(id);
+        if (!p) return;
+        if (id < RowConnect) return edit(*p);
+        if (raiseSession(p->id)) return;
+        if (p->id != draft.id) edit(*p);
         return connect(draft);
     }
-    if (id >= Row) return edit(all[size_t(shown[size_t(id - Row)])]);
     const auto flip = [&](bool& option) {
         option = !option;
         edited(id);
@@ -570,12 +583,12 @@ LRESULT Manager::handle(UINT msg, WPARAM wp, LPARAM lp) {
     case WM_LBUTTONDBLCLK:
     case WM_RBUTTONUP: {
         const int id = at(GET_X_LPARAM(lp), GET_Y_LPARAM(lp));
-        if (id < Row || id >= RowConnect) break;
-        const int index = shown[size_t(id - Row)];
+        const Profile* there = behind(id);
+        if (!there || id >= RowConnect) break;
         if (msg == WM_RBUTTONUP) {
             POINT p{GET_X_LPARAM(lp), GET_Y_LPARAM(lp)};
             ClientToScreen(hwnd, &p);
-            rowMenu(index, p);
+            rowMenu(*there, p);
         } else
             action(RowConnect + id - Row);
         return 0;
