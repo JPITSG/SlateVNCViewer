@@ -1,3 +1,4 @@
+#define CERT_CHAIN_PARA_HAS_EXTRA_FIELDS
 #include "system.hpp"
 #include <dwmapi.h>
 #include <shlobj.h>
@@ -102,8 +103,15 @@ bool certified(const std::vector<Bytes>& chain, const std::string& host) {
         want.RequestedUsage.dwType = USAGE_MATCH_TYPE_OR;
         want.RequestedUsage.Usage.cUsageIdentifier = 1;
         want.RequestedUsage.Usage.rgpszUsageIdentifier = purposes;
+        // Windows may look for missing certificates on the Internet, which takes long on an
+        // isolated network. One that signed itself has nothing to look for.
+        want.dwUrlRetrievalTimeout = 3000;
+        const bool alone =
+            CertCompareCertificateName(X509_ASN_ENCODING, &own->pCertInfo->Subject, &own->pCertInfo->Issuer);
+        const DWORD flags =
+            alone ? CERT_CHAIN_CACHE_ONLY_URL_RETRIEVAL | CERT_CHAIN_DISABLE_AUTH_ROOT_AUTO_UPDATE : 0;
         PCCERT_CHAIN_CONTEXT found{};
-        if (CertGetCertificateChain(nullptr, own, nullptr, others, &want, 0, nullptr, &found)) {
+        if (CertGetCertificateChain(nullptr, own, nullptr, others, &want, flags, nullptr, &found)) {
             Text name = widen(host);
             SSL_EXTRA_CERT_CHAIN_POLICY_PARA server{};
             server.cbSize = sizeof(server);
@@ -114,7 +122,8 @@ bool certified(const std::vector<Bytes>& chain, const std::string& host) {
             rules.pvExtraPolicyPara = &server;
             CERT_CHAIN_POLICY_STATUS status{};
             status.cbSize = sizeof(status);
-            good = CertVerifyCertificateChainPolicy(CERT_CHAIN_POLICY_SSL, found, &rules, &status) &&
+            good = !found->TrustStatus.dwErrorStatus &&
+                   CertVerifyCertificateChainPolicy(CERT_CHAIN_POLICY_SSL, found, &rules, &status) &&
                    !status.dwError;
             CertFreeCertificateChain(found);
         }
