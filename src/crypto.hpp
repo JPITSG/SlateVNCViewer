@@ -7,8 +7,11 @@
 namespace slate {
 void randomize(std::span<Byte>);
 void wipe(void*, size_t);
-inline void wipe(std::string& s) {
-    wipe(s.data(), s.size());
+// Empties a string or bytes. A short string keeps its contents even after a move, so
+// this covers everything it has room for.
+template <class T> void wipe(T& s) {
+    s.resize(s.capacity());
+    wipe(s.data(), s.size() * sizeof(*s.data()));
     s.clear();
 }
 Bytes sha1(std::initializer_list<View>);

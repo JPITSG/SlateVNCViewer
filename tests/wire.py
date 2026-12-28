@@ -360,7 +360,7 @@ def version_3_7_open(p):
     p.start()
 
 
-@check(["user=ann", "password=apple pie"])
+@check(["user=ann", "password=apple pie with cream"])
 def mac(p):
     assert p.version("RFB 003.889\n") == b"RFB 003.008\n"
     p.send("5B", 4, 30, 33, 36, 35)
@@ -373,12 +373,12 @@ def mac(p):
     sealed, theirs = p.read(128), int.from_bytes(p.read(128), "big")
     key = hashlib.md5(pow(theirs, secret, prime).to_bytes(128, "big")).digest()
     plain = AES.new(key, AES.MODE_ECB).decrypt(sealed)
-    assert plain[:4] == b"ann\0" and plain[64:74] == b"apple pie\0"
+    assert plain[:4] == b"ann\0" and plain[64:85] == b"apple pie with cream\0"
     p.send("I", 0)
     p.start()
 
 
-@check(["user=DOMAIN\\ann", "password=long password"])
+@check(["user=DOMAIN\\ann", "password=a longer password"])
 def ultravnc_windows_login(p):
     p.version()
     p.send("BB", 1, 113)
@@ -389,7 +389,7 @@ def ultravnc_windows_login(p):
     key = pow(theirs, secret, prime).to_bytes(8, "big")
     user, password = p.read(256), p.read(64)
     assert DES.new(vnc_key(key), DES.MODE_CBC, key).decrypt(user)[:11] == b"DOMAIN\\ann\0"
-    assert DES.new(vnc_key(key), DES.MODE_CBC, key).decrypt(password)[:14] == b"long password\0"
+    assert DES.new(vnc_key(key), DES.MODE_CBC, key).decrypt(password)[:18] == b"a longer password\0"
     p.send("I", 0)
     p.start()
 
@@ -469,9 +469,9 @@ def rsa_aes(p, kind, user, together=False):
     return login
 
 
-@check(["user=ann", "password=apple pie"])
+@check(["user=ann", "password=apple pie with cream"])
 def rsa_aes_with_name(p):
-    assert rsa_aes(p, 129, True) == (b"ann", b"apple pie")
+    assert rsa_aes(p, 129, True) == (b"ann", b"apple pie with cream")
     p.send("I", 0)
     p.start()
     assert "RSA-AES 256" in p.lines[p.cursor - 1]
@@ -499,9 +499,9 @@ def rsa_aes_with_name(p):
     assert p.until(4) == (1, 97)
 
 
-@check(["password=apple pie"])
+@check(["password=apple pie with cream"])
 def rsa_aes_in_one_piece(p):
-    assert rsa_aes(p, 5, False, True) == (b"", b"apple pie")
+    assert rsa_aes(p, 5, False, True) == (b"", b"apple pie with cream")
     p.send("I", 0)
     p.start()
     p.update(solid(0x654321))
@@ -509,7 +509,7 @@ def rsa_aes_in_one_piece(p):
     assert p.picture()[2] == rgb(0x654321)
 
 
-@check(["user=ann", "password=apple pie"])
+@check(["user=ann", "password=apple pie with cream"])
 def changed_rsa_aes_traffic_ends_the_session(p):
     rsa_aes(p, 5, True)
     p.send("I", 0)
@@ -537,7 +537,7 @@ def vencrypt(p, kind, context=None):
 
 
 def plain_login(p):
-    assert p.get("II") == (3, 9) and p.read(12) == b"annapple pie"
+    assert p.get("II") == (3, 20) and p.read(23) == b"annapple pie with cream"
 
 
 def readable(p):
@@ -553,12 +553,12 @@ def readable(p):
     assert p.until(6)[1] == b"from the viewer"
     p.send(struct.pack(">B3xI", 3, 15) + b"from the server")
     p.expect("^clipboard from the server$")
-    secrets = {"password": b"apple pie", "picture": struct.pack("<I", 0x123456) * 8,
+    secrets = {"password": b"apple pie with cream", "picture": struct.pack("<I", 0x123456) * 8,
                "key": struct.pack(">BBxxI", 4, 1, 115), "text": b"from the viewer", "other text": b"from the server"}
     return [name for name, secret in secrets.items() if secret in p.raw.traffic]
 
 
-@check(["user=ann", "password=apple pie"])
+@check(["user=ann", "password=apple pie with cream"])
 def nothing_is_hidden_without_encryption(p):
     vencrypt(p, 256)
     p.expect("^way open$")
@@ -576,17 +576,17 @@ def tls_with_certificate(p, version, name):
     assert f" | {name} · " in next(line for line in p.lines if line.startswith("connected"))
 
 
-@check(["user=ann", "password=apple pie"])
+@check(["user=ann", "password=apple pie with cream"])
 def tls_1_3_hides_everything(p):
     tls_with_certificate(p, ssl.TLSVersion.TLSv1_3, "TLSv1.3")
 
 
-@check(["user=ann", "password=apple pie"])
+@check(["user=ann", "password=apple pie with cream"])
 def tls_1_2_hides_everything(p):
     tls_with_certificate(p, ssl.TLSVersion.TLSv1_2, "TLSv1.2")
 
 
-@check(["user=ann", "password=apple pie"])
+@check(["user=ann", "password=apple pie with cream"])
 def anonymous_tls_hides_everything(p):
     vencrypt(p, 259, anonymous_tls())
     p.expect("^way encrypted$")
@@ -595,7 +595,7 @@ def anonymous_tls_hides_everything(p):
     assert not [line for line in p.lines if line.startswith("proof")]  # There is no key to check.
 
 
-@check(["password=apple pie"])
+@check(["password=apple pie with cream"])
 def older_anonymous_tls_hides_everything(p):
     p.version()
     p.send("BB", 1, 18)
@@ -606,18 +606,18 @@ def older_anonymous_tls_hides_everything(p):
     challenge = os.urandom(16)
     p.send(challenge)
     answer = p.read(16)
-    assert answer == vnc_answer(challenge, b"apple pie")
+    assert answer == vnc_answer(challenge, b"apple pie with cream")
     assert readable(p) == [] and challenge not in p.raw.traffic and answer not in p.raw.traffic
 
 
-@check(["user=ann", "password=apple pie"])
+@check(["user=ann", "password=apple pie with cream"])
 def rsa_aes_hides_everything(p):
-    assert rsa_aes(p, 129, True) == (b"ann", b"apple pie")
+    assert rsa_aes(p, 129, True) == (b"ann", b"apple pie with cream")
     p.expect("^way encrypted proven$")
     assert readable(p) == []
 
 
-@check(["password=apple pie"])
+@check(["password=apple pie with cream"])
 def rsa_aes_can_hide_the_login_alone(p):
     plain = p.wire
     rsa_aes(p, 130, False)
@@ -627,7 +627,7 @@ def rsa_aes_can_hide_the_login_alone(p):
     assert " | RSA-AES |  | " in next(line for line in p.lines if line.startswith("connected"))
 
 
-@check(["user=ann", "password=apple pie", "distrust"])
+@check(["user=ann", "password=apple pie with cream", "distrust"])
 def refused_key_gets_no_password(p):
     vencrypt(p, 262, tls())
     p.expect("^proof ")
@@ -635,7 +635,7 @@ def refused_key_gets_no_password(p):
     p.expect("^ended Cancelled$")
 
 
-@check(["user=ann", "password=apple pie", "distrust"])
+@check(["user=ann", "password=apple pie with cream", "distrust"])
 def refused_rsa_key_gets_no_password(p):
     p.version()
     p.send("BB", 1, 129)
@@ -647,7 +647,7 @@ def refused_rsa_key_gets_no_password(p):
     p.expect("^ended Cancelled$")
 
 
-@check(["password=apple pie", "distrust"])
+@check(["password=apple pie with cream", "distrust"])
 def refused_open_connection_gets_no_password(p):
     p.version()
     p.send(struct.pack("BBB", 2, 2, 16) + bytes(16))
@@ -657,7 +657,7 @@ def refused_open_connection_gets_no_password(p):
     p.expect("^ended Cancelled$")
 
 
-@check(["user=ann", "password=apple pie", "distrust"])
+@check(["user=ann", "password=apple pie with cream", "distrust"])
 def refused_anonymous_tls_gets_no_password(p):
     vencrypt(p, 259, anonymous_tls())
     p.expect("^way encrypted$")
@@ -681,7 +681,7 @@ def nothing_slips_in_before_encryption(p):
     assert "before the encryption started" in p.expect("^ended|^connected")
 
 
-@check(["user=ann", "password=apple pie"])
+@check(["user=ann", "password=apple pie with cream"])
 def changed_traffic_ends_the_session(p):
     vencrypt(p, 262, tls())
     plain_login(p)
@@ -1145,6 +1145,7 @@ def run(name):
     try:
         peer = Peer(*options)
         function(peer)
+        assert "leftover password" not in peer.lines, "the password stayed in memory"
         return f"ok   {name} ({time.time() - started:.2f} s)", True
     except Exception as error:
         return f"FAIL {name}: {type(error).__name__} {error} {peer.lines[-3:] if peer else ''}", False

@@ -4,6 +4,7 @@
 #include <memory>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 
 namespace slate {
 // The connection ended, or the user ended it.
@@ -132,6 +133,6 @@ class Packet : public Bytes {
         insert(end(), v.begin(), v.end());
         return *this;
     }
-    Packet& text(const std::string& s) { return bytes({reinterpret_cast<const Byte*>(s.data()), s.size()}); }
+    Packet& text(std::string_view s) { return bytes({reinterpret_cast<const Byte*>(s.data()), s.size()}); }
 };
 } // namespace slate

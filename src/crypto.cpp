@@ -72,7 +72,7 @@ Exchange exchange(View generator, View prime, View serverKey) {
     Bytes secret(size);
     randomize(secret);
     const Number x = number(secret), mine(BN_new()), result(BN_new());
-    wipe(secret.data(), secret.size());
+    wipe(secret);
     require(c && mine && result &&
             BN_mod_exp_mont_consttime(mine.get(), g.get(), x.get(), p.get(), c.get(), nullptr) &&
             BN_mod_exp_mont_consttime(result.get(), theirs.get(), x.get(), p.get(), c.get(), nullptr));
@@ -137,8 +137,9 @@ Bytes appleLogin(View generator, View prime, View serverKey, const std::string& 
     for (size_t i = 0; i < 128; i += 16)
         AES_encrypt(plain.data() + i, out.data() + i, &aes);
     wipe(&aes, sizeof(aes));
-    wipe(plain.data(), plain.size());
-    wipe(keys.shared.data(), keys.shared.size());
+    wipe(key);
+    wipe(plain);
+    wipe(keys.shared);
     out.insert(out.end(), keys.publicKey.begin(), keys.publicKey.end());
     return out;
 }
@@ -160,8 +161,8 @@ Bytes windowsLogin(View generator, View prime, View serverKey, const std::string
             out.insert(out.end(), last, last + 8);
         }
     }
-    wipe(plain.data(), plain.size());
-    wipe(keys.shared.data(), keys.shared.size());
+    wipe(plain);
+    wipe(keys.shared);
     return out;
 }
 
@@ -173,7 +174,7 @@ struct Eax::State {
     ~State() {
         EVP_CIPHER_CTX_free(stream);
         CMAC_CTX_free(mac);
-        wipe(key.data(), key.size());
+        wipe(key);
     }
     void omac(Byte kind, View data, Byte out[16]) {
         Byte block[16]{};

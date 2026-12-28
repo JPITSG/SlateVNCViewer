@@ -194,6 +194,12 @@ Text Shell::value(int id) const {
     HWND h = fieldWindow(id);
     return h ? textOf(h) : Text();
 }
+std::string Shell::secret(int id) const {
+    Text typed = value(id);
+    std::string out = narrow(typed);
+    wipe(typed);
+    return out;
+}
 void Shell::setValue(int id, const Text& text) {
     HWND h = fieldWindow(id);
     if (!h || textOf(h) == text) return;

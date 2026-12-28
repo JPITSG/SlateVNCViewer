@@ -198,12 +198,12 @@ bool Manager::collect() {
     return true;
 }
 bool Manager::store() {
-    Text typed = value(PasswordField);
+    std::string typed = secret(PasswordField);
     if (!remember)
         draft.password.clear();
     else if (!typed.empty())
-        draft.password = protect(narrow(typed));
-    SecureZeroMemory(typed.data(), typed.size() * sizeof(wchar_t));
+        draft.password = protect(typed);
+    wipe(typed);
     // Typing the address of a saved connection means that connection, unless this one gets another name.
     if (draft.id.empty())
         for (auto& p : all)
@@ -233,7 +233,7 @@ void Manager::connect(Profile p) {
     Credentials login;
     if (p.id == draft.id || p.id.empty()) {
         if (!collect()) return;
-        login.password = narrow(value(PasswordField));
+        login.password = secret(PasswordField);
         login.user = narrow(draft.user);
         if (!store()) return;
         draft.viewOnly = draft.viewOnly || p.viewOnly;

@@ -196,7 +196,6 @@ class SessionWindow final : public Shell, Viewer {
 
     Profile profile;
     Address address;
-    Settings settings;
     std::shared_ptr<Socket> incoming;
     std::shared_ptr<Client> client;
     std::thread network;
@@ -315,8 +314,7 @@ class SessionWindow final : public Shell, Viewer {
         needUser = user;
         needPassword = password;
         if (!askUser(State::SignIn, lock)) return false;
-        c.user = login.user;
-        c.password = login.password;
+        c = login;
         return true;
     }
     bool trust(const Proof& p) override {
@@ -418,9 +416,9 @@ class SessionWindow final : public Shell, Viewer {
         stopNetwork();
         finished = leaving = false;
         first = established = denied = tooMany = slow = false;
+        Settings settings;
         settings.address = address;
-        settings.login.user = login.user;
-        settings.login.password = login.password;
+        settings.login = login;
         settings.protection = profile.protection;
         settings.shared = profile.shared;
         settings.viewOnly = false; // This window decides, so it can change its mind.
@@ -471,7 +469,7 @@ class SessionWindow final : public Shell, Viewer {
         liveSince = 0;
         if (refused) {
             note(L"Sign-in failed. " + problem);
-            login.password.clear();
+            wipe(login.password);
             if (many) return change(State::Failed);
             needPassword = true;
             needUser = !login.user.empty() || needUser;
@@ -536,7 +534,7 @@ class SessionWindow final : public Shell, Viewer {
     void accept() {
         switch (state) {
         case State::SignIn: {
-            const Text password = value(PasswordField);
+            std::string password = secret(PasswordField);
             if (needPassword && password.empty()) {
                 SetFocus(fieldWindow(PasswordField));
                 return;
@@ -544,10 +542,11 @@ class SessionWindow final : public Shell, Viewer {
             bool waiting;
             {
                 std::lock_guard lock(talk);
-                login.password = narrow(password);
+                login.password.swap(password);
                 if (needUser) login.user = narrow(value(UserField));
                 waiting = prompting;
             }
+            wipe(password);
             SetWindowTextW(fieldWindow(PasswordField), L"");
             problem.clear();
             if (waiting)

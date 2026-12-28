@@ -169,7 +169,7 @@ class Negotiation {
         p.u32(std::uint32_t(login.user.size())).u32(std::uint32_t(login.password.size()));
         p.text(login.user).text(login.password);
         send(p);
-        wipe(p.data(), p.size());
+        wipe(p);
     }
     void appleLogin() {
         const Byte* p = in.take(4);
@@ -220,11 +220,13 @@ class Negotiation {
         send(p);
         Bytes message;
         in.read(message, in.u16());
-        const Bytes serverRandom = mine.decrypt(message);
+        Bytes serverRandom = mine.decrypt(message);
         if (serverRandom.size() != keySize) throw Violation("The server sent a damaged key");
-        const Bytes readKey = hash({myRandom, serverRandom}), writeKey = hash({serverRandom, myRandom});
+        Bytes readKey = hash({myRandom, serverRandom}), writeKey = hash({serverRandom, myRandom});
         // The server may have gone on already.
         link.startSealed(View(readKey).first(keySize), View(writeKey).first(keySize), in.surrender());
+        for (Bytes* used : {&myRandom, &serverRandom, &readKey, &writeKey})
+            wipe(*used);
         // Both sides prove that nobody replaced the keys on the way.
         link.write(hash({myBits, myModulus, myExponent, serverBits, modulus, exponent}));
         const Bytes expected = hash({serverBits, modulus, exponent, myBits, myModulus, myExponent});
@@ -233,12 +235,12 @@ class Negotiation {
         const Byte kind = in.u8();
         if (kind != 1 && kind != 2) throw Violation("The server asked for an unknown login");
         need(kind == 1, true);
-        const std::string user = kind == 1 ? login.user.substr(0, 255) : "",
-                          pass = login.password.substr(0, 255);
+        const auto user = std::string_view(login.user).substr(0, kind == 1 ? 255 : 0),
+                   pass = std::string_view(login.password).substr(0, 255);
         Packet answer;
         answer.u8(unsigned(user.size())).text(user).u8(unsigned(pass.size())).text(pass);
         send(answer);
-        wipe(answer.data(), answer.size());
+        wipe(answer);
         if (loginOnly)
             link.stopSealed();
         else

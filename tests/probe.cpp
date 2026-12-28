@@ -7,7 +7,29 @@
 #include <iostream>
 #include <map>
 #include <sstream>
+#ifdef __GLIBC__
+#include <malloc.h>
+#include <unistd.h>
+#endif
 using namespace slate;
+
+#ifdef __GLIBC__
+// Memory that the viewer gives back must not hold the password any more.
+static std::string secret;
+void* operator new(size_t n) {
+    if (void* p = std::malloc(n)) return p;
+    throw std::bad_alloc();
+}
+void operator delete(void* p) noexcept {
+    if (p && !secret.empty() && memmem(p, malloc_usable_size(p), secret.data(), secret.size()) &&
+        ::write(1, "leftover password\n", 18) < 0)
+        std::abort();
+    std::free(p);
+}
+void operator delete(void* p, size_t) noexcept {
+    operator delete(p);
+}
+#endif
 
 struct Probe final : Viewer {
     std::mutex guard;
@@ -99,7 +121,7 @@ int main(int argc, char** argv) {
     else if (!parse(argv[1], s.address))
         return 2;
     for (int i = listen ? 3 : 2; i < argc; ++i) {
-        const std::string a = argv[i], value = a.substr(std::min(a.size(), a.find('=') + 1));
+        std::string a = argv[i], value = a.substr(std::min(a.size(), a.find('=') + 1));
         if (a.rfind("user=", 0) == 0) s.login.user = value;
         if (a.rfind("password=", 0) == 0) s.login.password = value;
         if (a.rfind("ask=", 0) == 0) probe.saved.password = value;
@@ -110,7 +132,12 @@ int main(int argc, char** argv) {
         if (a == "distrust") probe.trusting = false;
         if (a == "quiet") probe.quiet = true;
         if (a == "viewonly") s.viewOnly = true;
+        wipe(a);
+        wipe(value);
     }
+#ifdef __GLIBC__
+    secret = s.login.password.empty() ? probe.saved.password : s.login.password;
+#endif
     Client client(probe, s);
     std::atomic<int> result{0};
     std::thread network([&] {

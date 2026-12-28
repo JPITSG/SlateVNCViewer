@@ -151,11 +151,12 @@ bool answerSsh(int& code) {
                              .secret = &answer}) == 0)
         code = 0;
     if (code) return true;
-    std::string bytes = narrow(answer) + "\n";
+    std::string bytes = narrow(answer);
     DWORD written = 0;
     WriteFile(GetStdHandle(STD_OUTPUT_HANDLE), bytes.data(), DWORD(bytes.size()), &written, nullptr);
-    SecureZeroMemory(bytes.data(), bytes.size());
-    SecureZeroMemory(answer.data(), answer.size() * sizeof(wchar_t));
+    WriteFile(GetStdHandle(STD_OUTPUT_HANDLE), "\n", 1, &written, nullptr);
+    wipe(bytes);
+    wipe(answer);
     return true;
 }
 } // namespace slate

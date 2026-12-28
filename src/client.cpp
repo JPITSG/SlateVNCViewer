@@ -96,6 +96,7 @@ void Client::run(Socket socket) {
     } end{*this};
     const Session session =
         authenticate(*link, *in, viewer, settings.login, settings.address.host, settings.protection);
+    wipe(settings.login.password); // Nothing needs it any more.
     initialize(session);
     loop();
 }

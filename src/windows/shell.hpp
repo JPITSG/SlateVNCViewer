@@ -81,6 +81,7 @@ class Shell {
     HWND addField(int id, int limit, const wchar_t* hint = nullptr, DWORD style = 0);
     HWND fieldWindow(int id) const;
     Text value(int id) const;
+    std::string secret(int id) const; // The same for a password.
     void setValue(int id, const Text&);
     int at(int x, int y) const;
     void hideTip();
