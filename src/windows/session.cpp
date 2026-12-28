@@ -535,14 +535,14 @@ class SessionWindow final : public Shell, Viewer {
         switch (state) {
         case State::SignIn: {
             std::string password = secret(PasswordField);
-            if (needPassword && password.empty()) {
+            if (needPassword && password.empty() && login.password.empty()) {
                 SetFocus(fieldWindow(PasswordField));
                 return;
             }
             bool waiting;
             {
                 std::lock_guard lock(talk);
-                login.password.swap(password);
+                if (!password.empty()) login.password.swap(password);
                 if (needUser) login.user = narrow(value(UserField));
                 waiting = prompting;
             }
@@ -892,9 +892,10 @@ class SessionWindow final : public Shell, Viewer {
         case State::SignIn:
             icon = Key;
             title = L"Sign in to " + name;
-            text = !problem.empty() ? problem
-                   : needUser       ? L"This server asks for a user name and password."
-                                    : L"This server asks for a password.";
+            text = !problem.empty()          ? problem
+                   : !login.password.empty() ? L"This server also asks for a user name."
+                   : needUser                ? L"This server asks for a user name and password."
+                                             : L"This server asks for a password.";
             if (!problem.empty()) tone = Tone::Danger;
             yes = L"Connect";
             break;
@@ -964,7 +965,8 @@ class SessionWindow final : public Shell, Viewer {
             if (needPassword) {
                 if (show) {
                     const Rect r{left, y + 24, room, 33};
-                    field(g, PasswordField, r, L"Password", 26);
+                    field(g, PasswordField, r,
+                          login.password.empty() ? L"Password" : L"Password  ·  already entered", 26);
                     button(g, {.id = RevealPassword,
                                .area = {r.right() - 32, r.y + 2, 29, 29},
                                .icon = revealed ? Hide : Eye,
