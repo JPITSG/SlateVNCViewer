@@ -71,6 +71,9 @@ Command read(const Text& line) {
             break;
         }
     const bool saved = c.connect;
+    // Behind the line follows the folder where it was typed, if that was another start of the app.
+    const auto end = line.find(L'\0');
+    const Text folder = end == Text::npos ? L"" : line.substr(end + 1) + L"\\";
     for (int i = 1; words && i < count; ++i) {
         const Text word = words[i];
         const auto next = [&]() -> Text {
@@ -117,7 +120,8 @@ Command read(const Text& line) {
         else if (saved)
             c.problem = L"Use a saved connection or " + word + L", not both.";
         else if (word.size() > 4 && !_wcsicmp(word.c_str() + word.size() - 4, L".vnc")) {
-            if (readFile(word, p, c.login))
+            const bool whole = word[0] == L'\\' || word[0] == L'/' || word[1] == L':';
+            if (readFile(whole ? word : folder + word, p, c.login))
                 c.connect = true;
             else
                 c.problem = L"This file does not describe a VNC connection: " + word;
@@ -179,7 +183,7 @@ class Controller {
         }
         if (msg == WM_COPYDATA && self) {
             const auto& data = *reinterpret_cast<COPYDATASTRUCT*>(lp);
-            if (data.cbData > 65536 || data.cbData % sizeof(wchar_t)) return FALSE;
+            if (data.cbData > 262144 || data.cbData % sizeof(wchar_t)) return FALSE;
             // The other process waits, so answer it first.
             auto line = new Text(static_cast<wchar_t*>(data.lpData), data.cbData / sizeof(wchar_t));
             PostMessageW(h, WM_APP, 0, LPARAM(line));
@@ -233,7 +237,10 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR line, int) {
             DWORD process{};
             GetWindowThreadProcessId(other, &process);
             AllowSetForegroundWindow(process);
-            COPYDATASTRUCT data{0, DWORD(wcslen(line) * sizeof(wchar_t)), line};
+            Text order = Text(line) + L'\0', folder(32768, 0);
+            folder.resize(GetCurrentDirectoryW(DWORD(folder.size()), folder.data()));
+            order += folder;
+            COPYDATASTRUCT data{0, DWORD(order.size() * sizeof(wchar_t)), order.data()};
             SendMessageW(other, WM_COPYDATA, 0, LPARAM(&data));
         } else
             result = Controller().run(line);
