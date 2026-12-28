@@ -37,8 +37,8 @@ class Manager final : public Shell {
         ClearLog,
         SaveButton,
         ConnectButton,
-        Row = 1000,       // Selects a connection.
-        RowConnect = 3000 // Opens it.
+        Row = 1000,          // Selects a connection.
+        RowConnect = 1 << 20 // Opens it.
     };
     std::vector<Profile> all;
     std::vector<int> shown; // Those that match the filter.
