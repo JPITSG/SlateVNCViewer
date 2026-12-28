@@ -117,6 +117,66 @@ static void testDamage() {
     CHECK((damage.rects().back().right() == 32767 && damage.rects().back().bottom() == 32767));
 }
 
+// A server whose screen changes all the time, at the other end of a line. Returns how old
+// the picture is on average, with one request at a time or as the viewer paces them.
+struct Line {
+    double trip, mbit, size, wait = 0; // Milliseconds, Mbit/s, bytes for each update, and the server's pause.
+};
+static double age(const Line& line, bool paced) {
+    struct Update {
+        double begin, end, stamp;
+    };
+    std::vector<double> requests;
+    std::vector<Update> updates;
+    size_t request = 0, update = 0;
+    Pace pace;
+    double free = 0, changed = 0, sent = -1, ready = 0, shown = 0, sum = 0;
+    bool pending = false, arriving = false;
+    auto ask = [&](double now) {
+        requests.push_back(now + line.trip / 2);
+        pace.asked(now);
+    };
+    ask(0);
+    int count = 0;
+    for (double now = 0; now < 8000; now += 0.25) {
+        if (now - changed >= 16) changed = now;
+        for (; request < requests.size() && requests[request] <= now; ++request)
+            if (!std::exchange(pending, true)) ready = now + line.wait;
+        if (pending && changed > sent && now >= ready) {
+            const double start = std::max(now, free);
+            free = start + line.size * 8 / (line.mbit * 1000);
+            updates.push_back({start + line.trip / 2, free + line.trip / 2, changed});
+            sent = changed;
+            pending = false;
+        }
+        if (update < updates.size() && !arriving && updates[update].begin <= now) {
+            arriving = true;
+            if (pace.answered(now) || !paced) ask(now);
+        }
+        if (arriving && updates[update].end <= now) {
+            arriving = false;
+            pace.took(now, updates[update].end - updates[update].begin);
+            shown = updates[update++].stamp;
+        }
+        if (paced && !arriving && pace.due(now)) ask(now);
+        CHECK(pace.patience(now, 1000) >= 0 && pace.patience(now, 1000) <= 1000);
+        if (now < 1000) continue;
+        sum += now - shown;
+        ++count;
+    }
+    return sum / count;
+}
+static void testPace() {
+    // Far away, the picture gets much newer. Nearby and on a busy line, nothing changes.
+    for (const Line& line :
+         {Line{50, 100, 4000}, Line{100, 50, 4000}, Line{200, 50, 4000}, Line{100, 50, 4000, 45}})
+        CHECK(age(line, true) < age(line, false) * 0.7);
+    for (const Line& line :
+         {Line{0.5, 1000, 50000}, Line{5, 100, 20000}, Line{50, 5, 40000}, Line{50, 1, 4000},
+          Line{100, 1, 3000}, Line{30, 3, 100000}, Line{1, 1000, 20000, 45}})
+        CHECK(age(line, true) < age(line, false) * 1.03);
+}
+
 static std::uint64_t checksum(const Framebuffer& screen) {
     std::uint64_t sum = 0;
     for (int y = 0; y < screen.height(); ++y)
@@ -479,6 +539,7 @@ int main(int count, char** arguments) {
     const unsigned rounds = count > 1 ? unsigned(std::max(1, std::atoi(arguments[1]))) : 1;
     testPixels();
     testDamage();
+    testPace();
     for (unsigned round = 0; round < rounds; ++round)
         for (unsigned threads : {0u, 1u, 4u, 8u})
             testOrder(threads, threads + 11 + round * 100);

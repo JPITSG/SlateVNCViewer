@@ -1,6 +1,7 @@
 #pragma once
 #include "damage.hpp"
 #include "decoder.hpp"
+#include "pace.hpp"
 #include "security.hpp"
 #include <chrono>
 
@@ -88,6 +89,8 @@ class Client {
 
     int jpeg = 8, level = 2; // What automatic quality settled on.
     Clock::time_point updateStarted{}, lastShown{}, nextPing{};
+    Pace pace;
+    bool between = false; // Waiting for a message, not for the rest of one.
     std::uint64_t updateBytes = 0;
     double bandwidth = 0;
     std::atomic<double> latency{-1}, decodeTime{}, bandwidthShown{};
@@ -96,6 +99,8 @@ class Client {
 
     void initialize(const Session&);
     void loop();
+    void timers();
+    void ask();
     void update();
     void changed(const Rect&);
     void prepare();

@@ -344,6 +344,37 @@ def asks_before_decoding(p):
     assert p.picture() == (W, H, rgb(0x0A0B0C))
 
 
+@check()
+def asks_ahead_far_away(p):
+    p.open()
+    for i in range(4):
+        time.sleep(0.1)  # As if the way to the server and back took that long.
+        p.update(solid(i, 8, 8))
+        assert p.until(3) == (1, 0, 0, W, H)
+    for _ in range(3):  # More requests leave although no update came.
+        assert p.until(3) == (1, 0, 0, W, H)
+    p.socket.settimeout(0.5)
+    seen = 0
+    try:
+        while p.until(3):
+            seen += 1
+    except socket.timeout:
+        assert seen < 20, seen  # But not without end.
+
+
+@check()
+def asks_once_nearby(p):
+    p.open()
+    for i in range(50):
+        p.update(solid(i, 8, 8))
+        assert p.until(3) == (1, 0, 0, W, H)
+    p.socket.settimeout(0.3)
+    try:
+        raise AssertionError(f"another message: {p.message()}")
+    except socket.timeout:
+        pass
+
+
 @check(["colors=1"])
 def sets_pixel_format(p):
     assert p.version() == b"RFB 003.008\n"

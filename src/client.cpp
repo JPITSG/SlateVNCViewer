@@ -185,11 +185,13 @@ void Client::loop() {
     link->pause = [this] { prepare(); };
     link->idle = [this] {
         changed({});
-        if (fences && !hidden && Clock::now() >= nextPing) ping();
+        timers();
     };
     for (;;) {
-        link->patience = fences && !hidden ? 1000 : -1;
+        between = true;
+        timers();
         const int type = in->u8();
+        between = false;
         link->patience = 60;
         switch (type) {
         case 0:
@@ -234,8 +236,24 @@ void Client::loop() {
         default:
             throw Violation("The server sent an unknown message (type " + std::to_string(type) + ")");
         }
-        if (fences && Clock::now() >= nextPing) ping();
     }
+}
+// What is due now, and how long reading may wait until something else is.
+void Client::timers() {
+    const auto now = Clock::now();
+    if (fences && !hidden && now >= nextPing) ping();
+    if (!between) return;
+    if (streaming || hidden)
+        pace = {};
+    else if (pace.due(milliseconds(now.time_since_epoch())))
+        ask();
+    link->patience = pace.patience(milliseconds(now.time_since_epoch()), fences && !hidden ? 1000 : -1);
+}
+void Client::ask() {
+    Packet out;
+    request(out, true);
+    link->write(out);
+    pace.asked(milliseconds(Clock::now().time_since_epoch()));
 }
 
 void Client::update() {
@@ -244,11 +262,7 @@ void Client::update() {
     in->skip(1);
     const unsigned count = in->u16();
     // Ask for the next update before decoding this one, so the server never waits.
-    if (!streaming && !hidden) {
-        Packet out;
-        request(out, true);
-        link->write(out);
-    }
+    if (!streaming && !hidden && pace.answered(milliseconds(updateStarted.time_since_epoch()))) ask();
     for (unsigned i = 0; i < count; ++i) {
         const Rect r = in->rect();
         const std::int32_t encoding = in->s32();
@@ -298,6 +312,7 @@ void Client::update() {
         pixelCount.fetch_add(std::uint64_t(r.area()), std::memory_order_relaxed);
     }
     const auto arrived = Clock::now();
+    pace.took(milliseconds(arrived.time_since_epoch()), milliseconds(arrived - updateStarted));
     present();
     ++updates;
     const auto now = Clock::now();
