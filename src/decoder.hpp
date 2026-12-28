@@ -4,7 +4,6 @@
 #include "reader.hpp"
 #include "sync.hpp"
 #include <atomic>
-#include <deque>
 #include <exception>
 #include <thread>
 
@@ -27,30 +26,45 @@ const char* encodingName(std::int32_t);
 // pixels keep their order, so the result always matches the sequence sent.
 class Decoder {
     struct Job;
-    struct Tools; // What each thread keeps for itself.
+    struct Tools;                      // What each thread keeps for itself.
+    static constexpr size_t room = 64; // How many rectangles can wait.
     Reader& in;
     Framebuffer& screen;
     Converter pixels;
     Inflater streams[6]; // Four for Tight, then ZRLE and Zlib.
-    Mutex guard;
-    Condition work, progress;
-    std::deque<std::unique_ptr<Job>> queue; // In the order they arrived.
-    std::vector<std::unique_ptr<Job>> spare;
-    std::exception_ptr failure;
-    std::atomic<std::uint64_t> busy{};
     std::unique_ptr<Tools> own;
-    std::vector<std::thread> workers;
-    bool closing = false;
-    size_t waitingBytes = 0;
 
-    std::unique_ptr<Job> fresh(const Rect&, int kind);
-    void submit(std::unique_ptr<Job>, bool last);
-    Job* next();
-    bool help(std::unique_lock<Mutex>&, Tools&);
-    void run(Job&, Tools&);
+    std::unique_ptr<Job> blank; // The reading thread fills this one.
+    Mutex guard;                // For everything down to "closing".
+    Condition work, progress;
+    std::unique_ptr<Job> queue[room]; // A ring in the order of arrival. Finished ones are gone.
+    std::vector<std::unique_ptr<Job>> spare;
+    size_t last = 0; // Where the next one goes. Only the reading thread adds any.
+    size_t waitingBytes = 0;
+    unsigned asleep = 0, called = 0, polling = 0;         // Threads that need a job.
+    enum { Nothing, Room, Everything } awaited = Nothing; // Why the reading thread sleeps.
+    std::exception_ptr failure;
+    bool closing = false;
+    std::atomic<size_t> first{};  // The oldest one that is not finished.
+    std::atomic<size_t> open{};   // How many are not finished.
+    std::atomic<unsigned> news{}; // Changes when a thread that polls should look again.
+    std::atomic<bool> active{};   // Until finish() returns.
+    std::vector<std::thread> workers;
+
+    Job& fresh(const Rect&, int kind);
+    void submit(Job&, bool final);
+    bool full() const;
+    bool unblocked(const Job&, size_t before) const;
+    size_t next() const;
+    bool call();
+    bool pass();
+    void help(std::unique_lock<Mutex>&, size_t index, Tools&);
+    void release(Job&);
+    void await(std::unique_lock<Mutex>&, bool everything);
+    void run(Job&, Tools&, bool shared);
     void loop();
-    void raw(const Rect&, bool last);
-    void tight(const Rect&, bool last);
+    void raw(const Rect&, bool final);
+    void tight(const Rect&, bool final);
     void rre(const Rect&, bool compact);
     void hextile(const Rect&);
     size_t compactLength();
@@ -60,10 +74,9 @@ class Decoder {
     ~Decoder();
     void format(const Format&); // Between updates only.
     const Converter& converter() const { return pixels; }
-    // Reads one rectangle. "last" means that no other follows in this update.
-    void rectangle(const Rect&, std::int32_t encoding, bool last);
+    // Reads one rectangle. "final" means that no other follows in this update.
+    void rectangle(const Rect&, std::int32_t encoding, bool final);
     // Waits until every rectangle read so far is on the screen.
     void finish();
-    std::uint64_t busyNanoseconds() const { return busy.load(std::memory_order_relaxed); }
 };
 } // namespace slate

@@ -124,7 +124,7 @@ void Client::initialize(const Session& session) {
              : settings.colors == Colors::Thousands ? Format::high()
                                                     : Format::low();
     const unsigned cores = std::max(1u, std::thread::hardware_concurrency());
-    decoder = std::make_unique<Decoder>(*in, screen, std::clamp(cores / 2, 1u, 4u));
+    decoder = std::make_unique<Decoder>(*in, screen, std::clamp(cores / 2, 1u, 8u));
     decoder->format(format);
 
     // One write for everything, so the server can answer without another round trip.

@@ -2,14 +2,39 @@
 #include <turbojpeg.h>
 #include <chrono>
 #include <utility>
+#if defined(__x86_64__) || defined(_M_X64)
+#include <immintrin.h>
+#endif
 
 namespace slate {
 namespace {
 using Clock = std::chrono::steady_clock;
 constexpr int zrleStream = 4, zlibStream = 5;
-// Rectangles this small finish sooner on the network thread than on another one.
-constexpr std::int64_t smallArea = 96 * 96;
-constexpr size_t maxQueue = 64, maxWaiting = 48 << 20;
+// Rectangles this small finish sooner on the reading thread than on another one, even
+// while that one is awake and has nothing to do.
+constexpr std::int64_t smallEffort = 96 * 96, tinyEffort = 32 * 32;
+constexpr size_t maxWaiting = 48 << 20;
+// Waking a thread takes about as long as decoding a rectangle, so it looks around for
+// this long before it sleeps.
+constexpr auto patience = std::chrono::microseconds(60);
+
+inline void relax() {
+#if defined(__x86_64__) || defined(_M_X64)
+    _mm_pause();
+#else
+    std::this_thread::yield();
+#endif
+}
+template <class Test> bool poll(const Test& test) {
+    const auto end = Clock::now() + patience;
+    do {
+        for (int i = 0; i < 16; ++i) {
+            if (test()) return true;
+            relax();
+        }
+    } while (Clock::now() < end);
+    return test();
+}
 
 // The same interface as Reader, for data in memory.
 class Cursor {
@@ -148,8 +173,8 @@ const char* encodingName(std::int32_t e) {
 
 struct Decoder::Job {
     enum Kind { Plain, Copy, Fill, TightPlain, Bits, Indexed, Gradient, Jpeg, Tiles };
-    enum { Waiting, Running, Done } state = Waiting;
     Kind kind{};
+    bool started = false;
     Rect area, source;    // What it draws, and what a copy reads.
     unsigned streams = 0; // A bit for each compression stream it uses or resets.
     unsigned resets = 0;
@@ -161,6 +186,8 @@ struct Decoder::Job {
         return (streams & later.streams) || overlap(area, later.area) || overlap(area, later.source) ||
                overlap(source, later.area);
     }
+    // Roughly how many pixels it takes to decode.
+    std::int64_t effort() const { return kind == Fill || kind == Copy ? area.area() / 4 : area.area(); }
 };
 struct Decoder::Tools {
     tjhandle jpeg = nullptr;
@@ -172,6 +199,7 @@ struct Decoder::Tools {
 
 Decoder::Decoder(Reader& r, Framebuffer& f, unsigned threads)
     : in(r), screen(f), own(std::make_unique<Tools>()) {
+    spare.reserve(room + 1);
     while (threads--)
         workers.emplace_back([this] { loop(); });
 }
@@ -179,6 +207,7 @@ Decoder::~Decoder() {
     {
         std::lock_guard lock(guard);
         closing = true;
+        ++news;
     }
     work.notify_all();
     for (auto& t : workers)
@@ -189,93 +218,183 @@ void Decoder::format(const Format& f) {
     pixels = Converter(f);
 }
 
-std::unique_ptr<Decoder::Job> Decoder::fresh(const Rect& area, int kind) {
-    std::unique_ptr<Job> job;
-    {
-        std::lock_guard lock(guard);
-        if (!spare.empty()) {
-            job = std::move(spare.back());
-            spare.pop_back();
-        }
-    }
-    if (!job) job = std::make_unique<Job>();
-    job->state = Job::Waiting;
-    job->kind = Job::Kind(kind);
-    job->area = area;
-    job->source = {};
-    job->streams = job->resets = 0;
-    job->stream = -1;
-    job->size = 0;
-    job->data.clear();
+// Nobody else sees this one before submit().
+Decoder::Job& Decoder::fresh(const Rect& area, int kind) {
+    if (!blank) blank = std::make_unique<Job>();
+    Job& job = *blank;
+    job.kind = Job::Kind(kind);
+    job.started = false;
+    job.area = area;
+    job.source = {};
+    job.streams = job.resets = 0;
+    job.stream = -1;
+    job.size = 0;
+    job.data.clear();
     return job;
 }
-// Finds a job that nothing before it holds up. Call it with the lock held.
-Decoder::Job* Decoder::next() {
-    for (size_t i = 0; i < queue.size(); ++i) {
-        if (queue[i]->state != Job::Waiting) continue;
-        bool free = true;
-        for (size_t j = 0; j < i && free; ++j)
-            free = queue[j]->state == Job::Done || !queue[j]->blocks(*queue[i]);
-        if (free) return queue[i].get();
+// Takes the one that fresh() returned.
+void Decoder::submit(Job& job, bool final) {
+    // With nothing else open, the streams and the screen belong to this thread.
+    if (!open.load(std::memory_order_acquire) && !failure &&
+        (final || job.effort() <= smallEffort || workers.empty()))
+        return run(job, *own, false);
+    std::unique_lock lock(guard);
+    const bool free = unblocked(job, last);
+    if (free && !failure && job.effort() <= tinyEffort) {
+        lock.unlock();
+        return run(job, *own, false);
     }
-    return nullptr;
+    waitingBytes += job.data.size();
+    queue[last++ % room] = std::move(blank);
+    if (!spare.empty()) {
+        blank = std::move(spare.back());
+        spare.pop_back();
+    }
+    open.fetch_add(1, std::memory_order_relaxed);
+    active.store(true, std::memory_order_relaxed);
+    // This thread takes on the final one itself.
+    const bool wake = free && !final && call();
+    if (!full()) lock.unlock();
+    if (wake) work.notify_one();
+    if (lock) await(lock, false);
 }
-// Runs one job if there is any. Leaves the lock held.
-bool Decoder::help(std::unique_lock<Mutex>& lock, Tools& tools) {
-    Job* job = next();
-    if (!job) return false;
-    job->state = Job::Running;
+void Decoder::finish() {
+    if (open.load(std::memory_order_acquire)) {
+        std::unique_lock lock(guard);
+        await(lock, true);
+    }
+    active.store(false, std::memory_order_relaxed);
+    if (failure) std::rethrow_exception(std::exchange(failure, nullptr));
+}
+
+// The following need the lock.
+bool Decoder::full() const {
+    return last - first.load(std::memory_order_relaxed) == room || waitingBytes > maxWaiting;
+}
+bool Decoder::unblocked(const Job& job, size_t before) const {
+    for (size_t i = first.load(std::memory_order_relaxed); i != before; ++i) {
+        const Job* earlier = queue[i % room].get();
+        if (earlier && earlier->blocks(job)) return false;
+    }
+    return true;
+}
+// Finds a job that nothing before it holds up. Returns "last" if there is none.
+size_t Decoder::next() const {
+    for (size_t i = first.load(std::memory_order_relaxed); i != last; ++i) {
+        const Job* job = queue[i % room].get();
+        if (job && !job->started && unblocked(*job, i)) return i;
+    }
+    return last;
+}
+// Finds a thread for a job that can start. Returns true if that one needs a wake-up.
+bool Decoder::call() {
+    if (polling) {
+        news.fetch_add(1, std::memory_order_release);
+        return false;
+    }
+    if (!asleep) return false;
+    --asleep;
+    ++called;
+    return true;
+}
+// Does the same if there is one. So each thread wakes the next as long as there is more to do.
+bool Decoder::pass() {
+    return (asleep || polling) && next() != last && call();
+}
+// Runs a job without the lock.
+void Decoder::help(std::unique_lock<Mutex>& lock, size_t index, Tools& tools) {
+    auto& place = queue[index % room];
+    Job& job = *place;
+    job.started = true;
     const bool failed = failure != nullptr; // Only empty the queue from then on.
+    const bool wake = pass();
     lock.unlock();
+    if (wake) work.notify_one();
     std::exception_ptr error;
     if (!failed) try {
-            run(*job, tools);
+            run(job, tools, true);
         } catch (...) {
             error = std::current_exception();
         }
     lock.lock();
     if (error && !failure) failure = error;
-    job->state = Job::Done;
-    waitingBytes -= job->data.size();
-    while (!queue.empty() && queue.front()->state == Job::Done) {
-        if (spare.size() < maxQueue) spare.push_back(std::move(queue.front()));
-        queue.pop_front();
+    waitingBytes -= job.data.size();
+    spare.push_back(std::move(place));
+    size_t oldest = first.load(std::memory_order_relaxed);
+    while (oldest != last && !queue[oldest % room])
+        ++oldest;
+    first.store(oldest, std::memory_order_release);
+    const bool done = open.fetch_sub(1, std::memory_order_release) == 1;
+    if (awaited == Everything ? done : awaited == Room && !full()) {
+        awaited = Nothing;
+        progress.notify_one();
     }
-    progress.notify_all();
-    // Finishing this one may have cleared the way for several others.
-    if (queue.size() > 1) work.notify_all();
-    return true;
+}
+// Lets the next rectangle continue with the compression stream while this one is painted.
+void Decoder::release(Job& job) {
+    bool wake;
+    {
+        std::lock_guard lock(guard);
+        job.streams = 0;
+        wake = pass();
+    }
+    if (wake) work.notify_one();
+}
+// The reading thread helps until there is room, or until everything is done.
+void Decoder::await(std::unique_lock<Mutex>& lock, bool everything) {
+    const auto reached = [&] { return everything ? !open.load(std::memory_order_acquire) : !full(); };
+    while (!reached()) {
+        if (const size_t i = next(); i != last) {
+            help(lock, i, *own);
+            continue;
+        }
+        const unsigned seen = news.load(std::memory_order_relaxed);
+        ++polling;
+        lock.unlock();
+        poll([&] {
+            return news.load(std::memory_order_acquire) != seen ||
+                   (everything ? !open.load(std::memory_order_acquire)
+                               : last - first.load(std::memory_order_acquire) < room);
+        });
+        lock.lock();
+        --polling;
+        if (reached() || next() != last) continue;
+        awaited = everything ? Everything : Room;
+        while (awaited != Nothing)
+            progress.wait(lock);
+    }
+    // Someone else has to take what this thread cleared the way for.
+    if (pass()) work.notify_one();
 }
 void Decoder::loop() {
     Tools tools;
     std::unique_lock lock(guard);
-    while (!closing)
-        if (!help(lock, tools)) work.wait(lock);
-}
-void Decoder::submit(std::unique_ptr<Job> job, bool last) {
-    std::unique_lock lock(guard);
-    if (queue.empty() && !failure && (last || job->area.area() <= smallArea || workers.empty())) {
-        lock.unlock();
-        run(*job, *own);
-        lock.lock();
-        spare.push_back(std::move(job));
-        return;
+    while (!closing) {
+        if (const size_t i = next(); i != last) {
+            help(lock, i, tools);
+            continue;
+        }
+        // While an update arrives, the next job is likely to be close.
+        if (active.load(std::memory_order_relaxed) && polling < 2) {
+            const unsigned seen = news.load(std::memory_order_relaxed);
+            ++polling;
+            lock.unlock();
+            poll([&] {
+                return news.load(std::memory_order_acquire) != seen ||
+                       !active.load(std::memory_order_relaxed);
+            });
+            lock.lock();
+            --polling;
+            if (news.load(std::memory_order_relaxed) != seen) continue;
+        }
+        ++asleep;
+        while (!called && !closing)
+            work.wait(lock);
+        if (called) --called;
     }
-    waitingBytes += job->data.size();
-    queue.push_back(std::move(job));
-    if (!last) work.notify_one(); // This thread takes on the last one itself.
-    while (queue.size() >= maxQueue || waitingBytes > maxWaiting)
-        if (!help(lock, *own)) progress.wait(lock);
-}
-void Decoder::finish() {
-    std::unique_lock lock(guard);
-    while (!queue.empty())
-        if (!help(lock, *own)) progress.wait(lock);
-    if (failure) std::rethrow_exception(std::exchange(failure, nullptr));
 }
 
-void Decoder::run(Job& job, Tools& tools) {
-    const auto started = Clock::now();
+void Decoder::run(Job& job, Tools& tools, bool shared) {
     const Rect& r = job.area;
     for (int i = 0; i < 4; ++i)
         if (job.resets & (1u << i)) streams[i].reset();
@@ -283,12 +402,14 @@ void Decoder::run(Job& job, Tools& tools) {
     if (job.kind == Job::Tiles) {
         const size_t limit = size_t(r.area()) * 6 + 64 * 1024;
         const size_t size = streams[zrleStream].all(job.data, tools.scratch, limit);
+        if (shared) release(job);
         Cursor cursor({tools.scratch.data(), size});
         tiles(cursor, screen, pixels, r, 64, false);
     } else if (job.stream >= 0) {
         // One spare vector at the end, because rows load whole vectors at a time.
         if (tools.scratch.size() < job.size + 32) tools.scratch.resize(job.size + 32);
         streams[job.stream].exact(job.data, tools.scratch.data(), job.size);
+        if (shared) release(job);
         data = tools.scratch.data();
     }
     const size_t w = size_t(r.w);
@@ -337,26 +458,24 @@ void Decoder::run(Job& job, Tools& tools) {
     case Job::Tiles:
         break;
     }
-    const auto spent = std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now() - started).count();
-    busy.fetch_add(std::uint64_t(spent), std::memory_order_relaxed);
 }
 
-void Decoder::rectangle(const Rect& r, std::int32_t encoding, bool last) {
+void Decoder::rectangle(const Rect& r, std::int32_t encoding, bool final) {
     if (!screen.bounds().contains(r)) throw Violation("The server sent a rectangle outside the screen");
     if (encoding == CopyRect) {
         const int x = int(in.u16()), y = int(in.u16());
-        auto job = fresh(r, Job::Copy);
-        job->source = {x, y, r.w, r.h};
-        if (!screen.bounds().contains(job->source))
+        Job& job = fresh(r, Job::Copy);
+        job.source = {x, y, r.w, r.h};
+        if (!screen.bounds().contains(job.source))
             throw Violation("The server copied from outside the screen");
-        if (!r.empty()) submit(std::move(job), last);
+        if (!r.empty()) submit(job, final);
         return;
     }
     switch (encoding) {
     case Raw:
-        return raw(r, last);
+        return raw(r, final);
     case Tight:
-        return tight(r, last);
+        return tight(r, final);
     case Hextile:
         finish();
         return hextile(r);
@@ -372,26 +491,25 @@ void Decoder::rectangle(const Rect& r, std::int32_t encoding, bool last) {
         const std::uint32_t size = in.u32();
         if (size > size_t(r.area()) * 8 + 64 * 1024)
             throw Violation("The server sent too much compressed data");
-        auto job = fresh(r, encoding == ZRLE ? Job::Tiles : Job::Plain);
-        job->stream = encoding == ZRLE ? zrleStream : zlibStream;
-        job->streams = 1u << job->stream;
-        job->size = size_t(r.area()) * size_t(pixels.size());
-        in.read(job->data, size);
-        return submit(std::move(job), last);
+        Job& job = fresh(r, encoding == ZRLE ? Job::Tiles : Job::Plain);
+        job.stream = encoding == ZRLE ? zrleStream : zlibStream;
+        job.streams = 1u << job.stream;
+        job.size = size_t(r.area()) * size_t(pixels.size());
+        in.read(job.data, size);
+        return submit(job, final);
     }
     }
     throw Violation("The server used an encoding that was not offered");
 }
 
-void Decoder::raw(const Rect& r, bool last) {
+void Decoder::raw(const Rect& r, bool final) {
     if (r.empty()) return;
     const size_t row = size_t(r.w) * size_t(pixels.size());
-    bool free;
-    {
+    Job& job = fresh(r, Job::Plain);
+    bool free = !open.load(std::memory_order_acquire);
+    if (!free) {
         std::lock_guard lock(guard);
-        free = std::none_of(queue.begin(), queue.end(), [&](auto& job) {
-            return job->state != Job::Done && (overlap(job->area, r) || overlap(job->source, r));
-        });
+        free = unblocked(job, last);
     }
     if (free && pixels.native()) {
         // From the network straight to the screen.
@@ -402,9 +520,8 @@ void Decoder::raw(const Rect& r, bool last) {
                 in.read(reinterpret_cast<Byte*>(screen.at(r.x, r.y + y)), row);
         return;
     }
-    auto job = fresh(r, Job::Plain);
-    in.read(job->data, row * size_t(r.h));
-    submit(std::move(job), last);
+    in.read(job.data, row * size_t(r.h));
+    submit(job, final);
 }
 
 size_t Decoder::compactLength() {
@@ -416,21 +533,21 @@ size_t Decoder::compactLength() {
     }
     return n;
 }
-void Decoder::tight(const Rect& r, bool last) {
+void Decoder::tight(const Rect& r, bool final) {
     const Byte control = in.u8();
     const int kind = control >> 4;
     const size_t size = size_t(pixels.compactSize());
-    auto job = fresh(r, Job::TightPlain);
-    job->resets = job->streams = control & 15u;
+    Job& job = fresh(r, Job::TightPlain);
+    job.resets = job.streams = control & 15u;
     if (kind == 8) {
-        job->kind = Job::Fill;
-        job->palette[0] = pixels.tight(in.take(size));
-        return submit(std::move(job), last);
+        job.kind = Job::Fill;
+        job.palette[0] = pixels.tight(in.take(size));
+        return submit(job, final);
     }
     if (kind == 9) {
-        job->kind = Job::Jpeg;
-        in.read(job->data, compactLength());
-        return submit(std::move(job), last);
+        job.kind = Job::Jpeg;
+        in.read(job.data, compactLength());
+        return submit(job, final);
     }
     if (kind > 7) throw Violation("The server sent an unknown Tight rectangle");
     size_t row = size_t(r.w) * size;
@@ -440,24 +557,24 @@ void Decoder::tight(const Rect& r, bool last) {
             const int colors = in.u8() + 1;
             const Byte* p = in.take(size_t(colors) * size);
             for (int i = 0; i < colors; ++i)
-                job->palette[i] = pixels.tight(p + size_t(i) * size);
-            std::fill(job->palette + colors, job->palette + 256, 0);
-            job->kind = colors <= 2 ? Job::Bits : Job::Indexed;
+                job.palette[i] = pixels.tight(p + size_t(i) * size);
+            std::fill(job.palette + colors, job.palette + 256, 0);
+            job.kind = colors <= 2 ? Job::Bits : Job::Indexed;
             row = colors <= 2 ? size_t(r.w + 7) / 8 : size_t(r.w);
         } else if (filter == 2)
-            job->kind = Job::Gradient;
+            job.kind = Job::Gradient;
         else if (filter)
             throw Violation("The server sent an unknown Tight filter");
     }
-    job->size = row * size_t(r.h);
-    if (job->size < 12)
-        in.read(job->data, job->size); // Too short to compress.
+    job.size = row * size_t(r.h);
+    if (job.size < 12)
+        in.read(job.data, job.size); // Too short to compress.
     else {
-        job->stream = kind & 3;
-        job->streams |= 1u << job->stream;
-        in.read(job->data, compactLength());
+        job.stream = kind & 3;
+        job.streams |= 1u << job.stream;
+        in.read(job.data, compactLength());
     }
-    submit(std::move(job), last);
+    submit(job, final);
 }
 
 void Decoder::rre(const Rect& r, bool compact) {

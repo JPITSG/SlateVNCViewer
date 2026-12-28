@@ -100,10 +100,18 @@ static void testDamage() {
     }
 }
 
+static std::uint64_t checksum(const Framebuffer& screen) {
+    std::uint64_t sum = 0;
+    for (int y = 0; y < screen.height(); ++y)
+        for (int x = 0; x < screen.width(); ++x)
+            sum = sum * 1099511628211u + (*screen.at(x, y) & 0xffffff);
+    return sum;
+}
+
 // Sends overlapping rectangles of every kind and compares the result with drawing them one by one.
-static void testOrder(unsigned threads) {
+static void testOrder(unsigned threads, unsigned seed) {
     constexpr int width = 700, height = 500;
-    std::mt19937 random(threads + 11);
+    std::mt19937 random(seed);
     Recording wire;
     Framebuffer want, got;
     want.resize(width, height);
@@ -114,7 +122,11 @@ static void testOrder(unsigned threads) {
         std::int32_t encoding;
     };
     std::vector<Item> items;
-    std::vector<size_t> updates;
+    struct Update {
+        size_t end;
+        std::uint64_t sum;
+    };
+    std::vector<Update> updates;
     tjhandle jpeg = tj3Init(TJINIT_COMPRESS);
     tj3Set(jpeg, TJPARAM_QUALITY, 90);
     tj3Set(jpeg, TJPARAM_SUBSAMP, TJSAMP_444);
@@ -332,23 +344,23 @@ static void testOrder(unsigned threads) {
             break;
         }
         items.push_back({r, encoding});
-        if (random() % 20 == 0) updates.push_back(items.size());
+        if (random() % 20 == 0) updates.push_back({items.size(), checksum(want)});
     }
-    updates.push_back(items.size());
+    updates.push_back({items.size(), checksum(want)});
     tj3Destroy(jpeg);
     tj3Destroy(unjpeg);
     Reader reader(wire);
     Decoder decoder(reader, got, threads);
     size_t next = 0;
-    for (size_t end : updates) {
-        for (; next < end; ++next)
-            decoder.rectangle(items[next].r, items[next].encoding, next + 1 == end);
-        decoder.finish();
-    }
     int wrong = 0;
-    for (int y = 0; y < height; ++y)
-        for (int x = 0; x < width; ++x)
-            wrong += (*got.at(x, y) & 0xffffff) != (*want.at(x, y) & 0xffffff);
+    for (const Update& update : updates) {
+        // The server does not always say which one is the last.
+        const bool known = random() % 4;
+        for (; next < update.end; ++next)
+            decoder.rectangle(items[next].r, items[next].encoding, known && next + 1 == update.end);
+        decoder.finish();
+        wrong += checksum(got) != update.sum;
+    }
     CHECK(wrong == 0);
 }
 
@@ -445,11 +457,14 @@ static void testKeysyms() {
     CHECK(keysym(0x1f600) == 0x0101f600 && keysym(8) == 0 && deadKeysym(0xb4) == 0xfe51);
 }
 
-int main() {
+// Pass a number to decode that many different sets of random pictures.
+int main(int count, char** arguments) {
+    const unsigned rounds = count > 1 ? unsigned(std::max(1, std::atoi(arguments[1]))) : 1;
     testPixels();
     testDamage();
-    for (unsigned threads : {0u, 1u, 4u})
-        testOrder(threads);
+    for (unsigned round = 0; round < rounds; ++round)
+        for (unsigned threads : {0u, 1u, 4u, 8u})
+            testOrder(threads, threads + 11 + round * 100);
     testDamagedData();
     testAddress();
     testCrypto();

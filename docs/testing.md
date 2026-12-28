@@ -11,7 +11,7 @@ cmake --build build/linux --parallel
 ctest --test-dir build/linux --output-on-failure
 ```
 
-- **unit** covers pixel formats, damage tracking, addresses, `.vnc` files, keysyms and the cryptographic building blocks with published vectors. It decodes random pictures in every encoding on one and several threads and compares every pixel. It also feeds damaged data to the decoders, which must end with an error.
+- **unit** covers pixel formats, damage tracking, addresses, `.vnc` files, keysyms and the cryptographic building blocks with published vectors. It decodes random overlapping pictures in every encoding on one and several threads and compares every pixel after each update. Pass a number to `slate_tests` to repeat this with that many different sets. It also feeds damaged data to the decoders, which must end with an error.
 - **wire** runs `slate_probe`, the viewer without its window, against a small server written in Python. It covers the three protocol versions, simulated Mac, UltraVNC and TightVNC logins, wrong passwords, refusals, required encryption, pixel formats, resizing, pointer shapes, keys, buttons, both clipboards, fences, continuous updates and pausing while the window is minimized. It also checks that the viewer asks for the next update before it decodes the current one.
 
 Both also ran without findings under AddressSanitizer with UndefinedBehaviorSanitizer and under ThreadSanitizer.
