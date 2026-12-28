@@ -2,24 +2,14 @@
 
 **See and use another computer with as little delay as possible.** Slate VNC Viewer is a portable VNC client for Windows 10 and 11 (x64). It belongs to [Slate VNC](https://github.com/JPITSG/SlateVNC), the server, and speaks the standard protocol, so it also works with TigerVNC, TightVNC, x11vnc and [other servers](#compatibility). It is a single executable without an installer or administrator privileges, free under the [MIT License](LICENSE).
 
-**[Download SlateVNCViewer.exe](dist/SlateVNCViewer.exe)** · [Current version](dist/VERSION) · [Previous builds](dist/) · [SHA-256 checksums](dist/SHA256SUMS)
+**[Download SlateVNCViewer.exe](https://github.com/JPITSG/SlateVNCViewer/raw/refs/heads/main/dist/SlateVNCViewer.exe)** · [Current version](dist/VERSION) · [Previous builds](dist/) · [SHA-256 checksums](dist/SHA256SUMS)
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/dark.png">
   <img src="docs/light.png" alt="Slate VNC Viewer with three saved connections, the settings of the selected one and the activity log">
 </picture>
 
-## Screenshots
-
-**A session.** The title bar shows the encryption, the round trip, updates per second and bandwidth, next to the menus for keys, view, picture and screenshots.
-
-![A remote desktop with a code editor and a chart in the viewer](docs/connected.png)
-
-| Light theme | Dark theme |
-| --- | --- |
-| [![The main window in the light theme](docs/light.png)](docs/light.png) | [![The main window in the dark theme](docs/dark.png)](docs/dark.png) |
-
-The screenshots show sample connections and a sample desktop. They were captured under Wine at 200 % scaling.
+[Light theme](docs/light.png) · [Dark theme](docs/dark.png) · [Session](docs/connected.png) · [Question about a new server](docs/trust.png)
 
 ## Quick start
 
@@ -33,6 +23,10 @@ The screenshots show sample connections and a sample desktop. They were captured
 
 ## In a session
 
+![An encrypted session with a code editor and a chart on the remote desktop](docs/connected.png)
+
+The title bar shows the encryption, the round trip, updates per second and bandwidth, next to the menus for keys, view, picture and screenshots. All pictures here show sample connections and a sample desktop, captured under Wine at 200 % scaling.
+
 | Task | What to do |
 | --- | --- |
 | Use the full screen | Click the arrows or press **Ctrl+Alt+Enter**. Move the pointer to the top edge for the controls. **Use every display** spans all your monitors. |
@@ -43,11 +37,13 @@ The screenshots show sample connections and a sample desktop. They were captured
 | Take a picture | Save the remote screen as a PNG file in `Pictures\Slate VNC` or copy it. |
 | Only watch | Choose **View only** or press **Ctrl+Alt+Shift+V**. The pointer of the other side stays visible. |
 | Restart the remote PC | If the server allows it, the keyboard menu offers to shut down, restart or reset it. |
-| Judge the connection | The title bar shows the round trip, updates per second and bandwidth. Click the **i** for encoding, encryption and the time from the network to the display. |
+| Judge the connection | Click the **i** in the title bar for the encoding, the encryption and the time from the network to the display. |
 
 If the connection is lost, the viewer connects again by itself. Every session has its own window and network thread, so one slow server does not hold up another. Press **F1** in the main window for all keyboard shortcuts.
 
 ## Encryption and trust
+
+<img src="docs/trust.png" width="640" alt="The question whether this is the right server, with its key, and the buttons Cancel and Trust and connect">
 
 **Automatic** picks the best protection that the server offers: TLS through VeNCrypt or RSA-AES. The first time, you confirm the server's key. The viewer remembers it and warns you if it ever changes, or if the server suddenly stops encrypting. Certificates that Windows already trusts for that host name need no question.
 
