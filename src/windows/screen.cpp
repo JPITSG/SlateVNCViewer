@@ -389,34 +389,36 @@ Surface::~Surface() {
 }
 void Surface::attach(HWND h, bool useGpu) {
     detach();
-    window = h;
-    failed = false;
     starting = true;
     // Starting Direct3D takes a while. The connection does not wait for it.
     begun = false;
-    starter = std::jthread([this, useGpu] {
-        std::lock_guard lock(guard);
-        begun = true;
-        begun.notify_one();
-        if (useGpu) {
-            gpu = std::make_unique<Gpu>();
-            if (!gpu->start(window)) {
-                const bool taken = bool(gpu->chain);
-                gpu.reset();
-                if (taken) {
-                    fail();
-                    starting = false;
-                    return;
-                }
-            }
+    starter = std::jthread([this, h, useGpu] {
+        {
+            std::lock_guard lock(guard);
+            begun = true;
+            begun.notify_one();
+            window = h;
+            failed = false;
+            start(useGpu);
         }
-        if (!gpu) gdi = std::make_unique<Gdi>();
-        method = gpu ? 1 : 2;
-        fit();
-        draw({}, true);
+        settle();
         starting = false;
     });
     begun.wait(false);
+}
+void Surface::start(bool useGpu) {
+    if (useGpu) {
+        gpu = std::make_unique<Gpu>();
+        if (!gpu->start(window)) {
+            const bool taken = bool(gpu->chain);
+            gpu.reset();
+            if (taken) return fail();
+        }
+    }
+    if (!gpu) gdi = std::make_unique<Gdi>();
+    method = gpu ? 1 : 2;
+    fit();
+    draw({}, true);
 }
 void Surface::detach() {
     if (starter.joinable()) {
@@ -470,6 +472,7 @@ void Surface::draw(std::span<const Rect> changed, bool all) {
     if (gdi) gdi->draw(window, l, p, changed, all);
     if (gpu && !gpu->draw(l, p)) fail();
 }
+// Everyone who had the lock calls this without it, because the others do not wait for the lock.
 void Surface::settle() {
     // Whoever draws at the moment does it again for everyone who asked meanwhile.
     while (wanted && guard.try_lock()) {
@@ -499,9 +502,12 @@ bool Surface::store(const Framebuffer& f, std::span<const Rect> list) {
     return true;
 }
 void Surface::prepare(const Framebuffer& f, std::span<const Rect> list) {
-    std::lock_guard lock(guard);
-    // The graphics card starts to fetch the pixels now, not when it has to draw them.
-    if (store(f, list) && gpu) gpu->context->Flush();
+    {
+        std::lock_guard lock(guard);
+        // The graphics card starts to fetch the pixels now, not when it has to draw them.
+        if (store(f, list) && gpu) gpu->context->Flush();
+    }
+    settle();
 }
 void Surface::update(const Framebuffer& f, std::span<const Rect> list) {
     {
@@ -512,14 +518,21 @@ void Surface::update(const Framebuffer& f, std::span<const Rect> list) {
     settle();
 }
 bool Surface::copy(Framebuffer& out) {
-    while (!guard.try_lock())
-        allowMessages();
-    std::lock_guard lock(guard, std::adopt_lock);
-    if (gpu) return gpu->copy(out);
-    if (!gdi || !gdi->image.handle) return false;
-    GdiFlush();
-    out.resize(gdi->image.w, gdi->image.h);
-    std::memcpy(out.at(0, 0), gdi->image.pixels, size_t(out.width()) * size_t(out.height()) * 4);
-    return true;
+    bool copied = false;
+    {
+        while (!guard.try_lock())
+            allowMessages();
+        std::lock_guard lock(guard, std::adopt_lock);
+        if (gpu)
+            copied = gpu->copy(out);
+        else if (gdi && gdi->image.handle) {
+            GdiFlush();
+            out.resize(gdi->image.w, gdi->image.h);
+            std::memcpy(out.at(0, 0), gdi->image.pixels, size_t(out.width()) * size_t(out.height()) * 4);
+            copied = true;
+        }
+    }
+    settle();
+    return copied;
 }
 } // namespace slate

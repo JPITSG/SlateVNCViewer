@@ -52,6 +52,7 @@ class Surface {
     Damage fresh;              // Copied, but not drawn.
     std::atomic<bool> wanted{}, failed{}, starting{}, begun{};
     std::atomic<int> method{};
+    void start(bool useGpu);
     bool store(const Framebuffer&, std::span<const Rect>);
     void draw(std::span<const Rect> changed, bool all);
     void fit();
