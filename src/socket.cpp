@@ -71,12 +71,16 @@ void start() {
 void option(Handle h, int level, int name, int value) {
     setsockopt(h, level, name, reinterpret_cast<const char*>(&value), sizeof(value));
 }
-void nonBlocking(Handle h) {
+// No call waits in it, and no program started from here inherits it. The SSH client
+// would otherwise keep connections open that the viewer has closed.
+void prepare(Handle h) {
 #ifdef _WIN32
     u_long on = 1;
     ioctlsocket(h, FIONBIO, &on);
+    SetHandleInformation(reinterpret_cast<HANDLE>(h), HANDLE_FLAG_INHERIT, 0);
 #else
     fcntl(h, F_SETFL, fcntl(h, F_GETFL) | O_NONBLOCK);
+    fcntl(h, F_SETFD, FD_CLOEXEC);
 #endif
 }
 // An answer from the computer says more than an address family this one cannot use.
@@ -141,7 +145,7 @@ struct Socket::State {
     int signal = eventfd(0, EFD_NONBLOCK);
 #endif
     explicit State(Handle h) : handle(h) {
-        nonBlocking(h);
+        prepare(h);
         option(h, IPPROTO_TCP, TCP_NODELAY, 1);
         option(h, SOL_SOCKET, SO_KEEPALIVE, 1);
 #ifdef _WIN32
@@ -207,7 +211,7 @@ Socket Socket::connect(const Address& to, const std::atomic<bool>& stop, int tim
                 continue;
             }
             attempts.open.push_back(h);
-            nonBlocking(h);
+            prepare(h);
             nextStart = Clock::now() + 250ms;
             if (::connect(h, a->ai_addr, socklen_t(a->ai_addrlen)) && !busy(lastError())) {
                 failed(lastError());
@@ -364,7 +368,7 @@ Listener::Listener(int port) : state(std::make_unique<State>()) {
             error = lastError();
             closeSocket(h);
         } else {
-            nonBlocking(h);
+            prepare(h);
             state->handles[i] = h;
         }
     }
