@@ -16,9 +16,9 @@ ctest --test-dir build/linux --output-on-failure
 
 The wire test also shows that encryption works. Its server speaks TLS 1.3, TLS 1.2 with and without a certificate, and RSA-AES. It keeps every byte of a session and searches them for the password, a pressed key, both clipboards and the picture. The same search finds all of them in a session without encryption and none in an encrypted one. Further checks make sure that the viewer shows the right key, that refusing a key ends the connection before the name and password are sent, and that a session ends as soon as one byte was changed on the way. If someone replaces the RSA keys or damages the start of TLS, no password is sent either. On Linux, the probe also searches all memory that it frees for the password, which must not be there any more.
 
-**unit** and **wire** of 1.0.51 also ran without findings under AddressSanitizer with UndefinedBehaviorSanitizer and under ThreadSanitizer.
+**unit** and **wire** of 1.0.61 also ran without findings under AddressSanitizer with UndefinedBehaviorSanitizer and under ThreadSanitizer.
 
-A fuzzer, which is not part of the repository, plays millions of different servers against the viewer without its window, under AddressSanitizer and UndefinedBehaviorSanitizer. It invents, changes, mixes and cuts off sessions, and keeps those that reach new code. It found two errors, which are fixed since 1.0.28 and 1.0.30. The last 1.5 million sessions, with the code of 1.0.51, had no findings.
+A fuzzer, which is not part of the repository, plays millions of different servers against the viewer without its window, under AddressSanitizer and UndefinedBehaviorSanitizer. It invents, changes, mixes and cuts off sessions, and keeps those that reach new code. It found two errors, which are fixed since 1.0.28 and 1.0.30. The last 1.9 million sessions, with the code of 1.0.51 and 1.0.61, had no findings.
 
 The GitHub workflow runs **unit** and **wire** on Linux. It does not build the Windows application.
 
@@ -30,7 +30,7 @@ The GitHub workflow runs **unit** and **wire** on Linux. It does not build the W
 python3 tests/interop.py build/linux/slate_probe SERVERS [tiger] [tight] [real4] [x11vnc]
 ```
 
-| Server | Checked in 1.0.51 |
+| Server | Checked in 1.0.61 |
 | --- | --- |
 | TigerVNC 1.13.1 | Tight, ZRLE, Hextile, RRE and Raw without a differing pixel. JPEG, 65,536 and 256 colors within the expected loss. No password, TLSVnc, TLSNone, X509Vnc, X509None, RA2, RA2_256, RA2ne and RA2ne_256 |
 | TightVNC 1.3.9 | Tight, Zlib, Hextile, CoRRE, RRE and Raw without a differing pixel. JPEG within the expected loss. VNC password |
@@ -50,10 +50,12 @@ Every version so far ran under Wine 64-bit on a virtual display, at 100 % and 20
 - Keys that are down when the window loses the keyboard, and their release at the server
 - Text clipboard in both directions, also while another program keeps it open, which side wins after a change on both, typing the clipboard, and saved and copied pictures
 - Scaling from 50 % to 200 %, moving at the edges, full screen, fewer colors, resizing the remote screen, and screens from 0 × 0 to 20,000 × 12,000 pixels
-- View only with the pointer of the server, pointer shapes, minimizing, power control and servers that connect to the viewer
-- Closing a session at any moment, also while a server keeps the viewer as busy as it can
-- An SSH gateway with a stand-in for `ssh.exe` that asks for the host key and a password
+- View only with the pointer of the server, pointer shapes, minimizing, power control, what a server refuses, and servers that connect to the viewer
+- Closing a session at any moment, also while a server keeps the viewer as busy as it can, and another start while the app closes or does not answer
+- An SSH gateway with a stand-in for `ssh.exe` that asks for the host key and a password, and the user names that reach it
 - Direct3D and GDI drawing, and changing between them in a session after a simulated failure of the graphics card. At 100 % and lossless quality, the window matched the remote screen in every pixel with both
+
+Another test, which is not part of the repository, clicks, types and drags at random in the main window and in sessions. It runs in a copy of its own, without the user's files and without a network, against small servers that change their screens, refuse or stay silent. It looks for crashes and for windows that no longer answer. The main window of 1.0.52 crashed after 325 actions, which is fixed since 1.0.53. The 58,000 actions with 1.0.61 had no findings.
 
 ## Measurements
 
