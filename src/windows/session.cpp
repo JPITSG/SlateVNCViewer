@@ -217,6 +217,7 @@ class SessionWindow final : public Shell, Viewer {
     bool needUser{}, needPassword{}, keyChanged{}, hidden{}, prompting{}, slow{}; // Slow to answer.
     Session about;
     std::string remoteName, copiedText;
+    DWORD copiedAt{}; // The state of the clipboard on this PC when that text came.
     std::shared_ptr<const CursorShape> shape;
     int pointerX{}, pointerY{};
     bool established{}, denied{}, tooMany{};
@@ -241,7 +242,7 @@ class SessionWindow final : public Shell, Viewer {
     HCURSOR arrow{};
     CursorShape cursorNow = dotShape();
     double cursorScale{};
-    DWORD clipboardSeen{};
+    DWORD clipboardSeen{}, clipboardMine{}; // Its last state, and the last one that this window made.
     Text typing;
 
     // --- Called from the network thread ---
@@ -296,6 +297,7 @@ class SessionWindow final : public Shell, Viewer {
         {
             std::lock_guard lock(talk);
             copiedText = text;
+            copiedAt = GetClipboardSequenceNumber();
         }
         PostMessageW(hwnd, clipboardEvent, 0, 0);
     }
@@ -1368,18 +1370,22 @@ class SessionWindow final : public Shell, Viewer {
         const bool mine = GetForegroundWindow() == hwnd || GetTickCount64() - blurredAt < 2000;
         if (!profile.clipboard || !mine) return;
         std::string text;
+        DWORD then;
         {
             std::lock_guard lock(talk);
             text.swap(copiedText);
+            then = copiedAt;
         }
-        if (text.empty()) return;
+        // What someone copied on this PC since then is newer.
+        const DWORD now = GetClipboardSequenceNumber();
+        if (text.empty() || (now != then && now != clipboardMine)) return;
         Text out;
         for (wchar_t c : widen(text)) {
             if (c == L'\n') out += L'\r';
             if (c) out += c;
         }
         setText(hwnd, out);
-        clipboardSeen = GetClipboardSequenceNumber();
+        clipboardSeen = clipboardMine = GetClipboardSequenceNumber();
     }
 
     // --- Keyboard and mouse ---
@@ -1393,8 +1399,8 @@ class SessionWindow final : public Shell, Viewer {
         keyboard.follow(client->usesScanCodes(), client->serverLocks());
         if (!profile.viewOnly) keyboard.matchLocks();
         grab();
-        shareClipboard();
         receiveClipboard();
+        shareClipboard();
     }
     void letGo() {
         if (!buttons) return;
