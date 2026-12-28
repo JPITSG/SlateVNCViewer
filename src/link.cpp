@@ -280,7 +280,11 @@ Proof Link::proof() const {
     }
     return result;
 }
-void Link::startSealed(View readKey, View writeKey) {
+void Link::startSealed(View readKey, View writeKey, View early) {
+    if (early.size() > capacity) throw Violation("The server sent too much before the login");
+    std::copy(early.begin(), early.end(), ahead.get());
+    begin = 0;
+    end = early.size();
     std::lock_guard lock(guard);
     sealed.reset(new Sealed{Eax(readKey), Eax(writeKey), {}});
 }

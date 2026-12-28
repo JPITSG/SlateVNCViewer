@@ -66,6 +66,12 @@ class Reader {
         begin += n;
         return {buffer.get() + begin - n, n};
     }
+    // Everything that arrived already, for someone else to read.
+    View surrender() {
+        const View rest{buffer.get() + begin, end - begin};
+        begin = end;
+        return rest;
+    }
     Byte u8() { return *take(1); }
     unsigned u16() {
         const Byte* p = take(2);

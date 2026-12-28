@@ -219,7 +219,8 @@ class Negotiation {
         const Bytes serverRandom = mine.decrypt(message);
         if (serverRandom.size() != keySize) throw Violation("The server sent a damaged key");
         const Bytes readKey = hash({myRandom, serverRandom}), writeKey = hash({serverRandom, myRandom});
-        link.startSealed(View(readKey).first(keySize), View(writeKey).first(keySize));
+        // The server may have gone on already.
+        link.startSealed(View(readKey).first(keySize), View(writeKey).first(keySize), in.surrender());
         // Both sides prove that nobody replaced the keys on the way.
         link.write(hash({myBits, myModulus, myExponent, serverBits, modulus, exponent}));
         const Bytes expected = hash({serverBits, modulus, exponent, myBits, myModulus, myExponent});

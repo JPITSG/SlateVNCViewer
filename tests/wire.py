@@ -337,7 +337,7 @@ def server_key():
     return RSA.generate(1024)
 
 
-def rsa_aes(p, kind, user):
+def rsa_aes(p, kind, user, together=False):
     """Agrees on keys and returns the name and password that the viewer sends."""
     large = kind in (129, 130)
     hashed, size = (hashlib.sha256, 32) if large else (hashlib.sha1, 16)
@@ -353,12 +353,19 @@ def rsa_aes(p, kind, user):
     client_random = PKCS1_v1_5.new(key).decrypt(p.read(p.get("H")), None)
     server_random = os.urandom(size)
     secret = PKCS1_v1_5.new(RSA.construct((modulus, exponent))).encrypt(server_random)
-    p.send(struct.pack(">H", len(secret)) + secret)
+    secret = struct.pack(">H", len(secret)) + secret
+    if not together:
+        p.send(secret)
     p.wire = Sealed(p.wire, hashed(server_random + client_random).digest()[:size],
                     hashed(client_random + server_random).digest()[:size])
+    proof, question = hashed(mine + theirs).digest(), bytes([1 if user else 2])
+    if together:
+        # The first encrypted messages arrive with the last plain one.
+        p.socket.sendall(secret + p.wire.seal(proof) + p.wire.seal(question))
     assert p.read(hashed().digest_size) == hashed(theirs + mine).digest()
-    p.send(hashed(mine + theirs).digest())
-    p.send("B", 1 if user else 2)
+    if not together:
+        p.send(proof)
+        p.send(question)
     login = p.read(p.get("B")), p.read(p.get("B"))
     pin = p.expect("^proof ").split()[1]
     assert pin == base64.b64encode(hashlib.sha256(mine).digest()).decode()
@@ -393,6 +400,16 @@ def rsa_aes_with_name(p):
     assert p.picture()[2] == b"".join(picture[i:i + 3][::-1] for i in range(0, len(picture), 4))
     p.say("key 97")
     assert p.until(4) == (1, 97)
+
+
+@check(["password=apple pie"])
+def rsa_aes_in_one_piece(p):
+    assert rsa_aes(p, 5, False, True) == (b"", b"apple pie")
+    p.send("I", 0)
+    p.start()
+    p.update(solid(0x654321))
+    p.expect("^update")
+    assert p.picture()[2] == rgb(0x654321)
 
 
 @check(["password=apple pie"])

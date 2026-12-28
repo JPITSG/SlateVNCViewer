@@ -68,8 +68,8 @@ class Link final : public Source {
     void startTls(bool anonymous, const std::string& host);
     std::string cipher() const;
     Proof proof() const;
-    // Continues with RSA-AES, or without it again.
-    void startSealed(View readKey, View writeKey);
+    // Continues with RSA-AES, or without it again. Some of it may have arrived already.
+    void startSealed(View readKey, View writeKey, View early);
     void stopSealed();
 };
 } // namespace slate
