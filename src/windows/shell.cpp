@@ -407,10 +407,13 @@ void Shell::tab(bool back) {
         SetFocus(hwnd);
     redraw();
 }
+bool Shell::control() {
+    return GetKeyState(VK_CONTROL) < 0 && GetKeyState(VK_MENU) >= 0;
+}
 bool Shell::translate(MSG& msg) {
     if (msg.message != WM_KEYDOWN) return false;
     const HWND owner = GetFocus();
-    if (msg.wParam == 'A' && GetKeyState(VK_CONTROL) < 0 && owner != hwnd) {
+    if (msg.wParam == 'A' && control() && owner != hwnd) {
         SendMessageW(owner, EM_SETSEL, 0, -1);
         return true;
     }

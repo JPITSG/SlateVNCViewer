@@ -529,8 +529,7 @@ void Manager::action(int id) {
 }
 bool Manager::translate(MSG& m) {
     if (m.message == WM_KEYDOWN) {
-        const bool control = GetKeyState(VK_CONTROL) < 0, here = GetFocus() == hwnd;
-        const bool filtering = GetFocus() == fieldWindow(FilterField);
+        const bool here = GetFocus() == hwnd, filtering = GetFocus() == fieldWindow(FilterField);
         switch (m.wParam) {
         case VK_UP:
         case VK_DOWN:
@@ -548,7 +547,7 @@ bool Manager::translate(MSG& m) {
         case 'N':
         case 'S':
         case 'F':
-            if (!control) break;
+            if (!control()) break;
             if (m.wParam == 'F')
                 SetFocus(fieldWindow(FilterField));
             else

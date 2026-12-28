@@ -85,6 +85,7 @@ class Shell {
     void setValue(int id, const Text&);
     int at(int x, int y) const;
     void hideTip();
+    static bool control(); // Ctrl is down. With Alt it is AltGr, which types characters.
 
     void check(Draw&, int id, Rect, const Text& label, bool on, bool enabled = true, const Text& tip = {});
     void field(Draw&, int id, Rect, const Text& title, int inset = 0, bool enabled = true);
