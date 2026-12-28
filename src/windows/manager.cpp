@@ -608,11 +608,12 @@ LRESULT Manager::handle(UINT msg, WPARAM wp, LPARAM lp) {
     case WM_MOUSEWHEEL: {
         POINT p{GET_X_LPARAM(lp), GET_Y_LPARAM(lp)};
         ScreenToClient(hwnd, &p);
-        const int step = GET_WHEEL_DELTA_WPARAM(wp) > 0 ? 1 : -1;
+        const int count = steps(wheel, GET_WHEEL_DELTA_WPARAM(wp));
+        if (!count) return 0;
         if (dip(p.y) < 146 + maxRows * 68)
-            firstRow -= step;
+            firstRow -= count;
         else
-            logOffset += 3 * step;
+            logOffset += 3 * count;
         redraw();
         return 0;
     }

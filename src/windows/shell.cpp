@@ -413,6 +413,13 @@ void Shell::tab(bool back) {
 bool Shell::control() {
     return GetKeyState(VK_CONTROL) < 0 && GetKeyState(VK_MENU) >= 0;
 }
+int Shell::steps(int& sum, int delta) {
+    if ((sum > 0) != (delta > 0)) sum = 0;
+    sum += delta;
+    const int whole = sum / WHEEL_DELTA;
+    sum -= whole * WHEEL_DELTA;
+    return whole;
+}
 bool Shell::translate(MSG& msg) {
     if (msg.message != WM_KEYDOWN) return false;
     const HWND owner = GetFocus();

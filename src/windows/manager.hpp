@@ -43,7 +43,7 @@ class Manager final : public Shell {
     std::vector<Profile> all;
     std::vector<int> shown; // Those that match the filter.
     Profile draft;          // What the fields show.
-    int firstRow{}, maxRows = 3, logOffset{};
+    int firstRow{}, maxRows = 3, logOffset{}, wheel{};
     bool changes{}, revealed{}, remember{}, loading{}, failed{};
     Text hint;
     std::jthread listener;

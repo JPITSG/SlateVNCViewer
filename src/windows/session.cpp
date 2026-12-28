@@ -1599,13 +1599,10 @@ class SessionWindow final : public Shell, Viewer {
     }
     void wheel(int delta, bool sideways) {
         if (lastX < 0) return; // The mouse was not over the picture yet.
-        int& sum = sideways ? wheelX : wheelY;
-        if ((sum > 0) != (delta > 0)) sum = 0;
-        sum += delta;
-        const unsigned up = sideways ? 64 : 8, down = sideways ? 32 : 16;
-        for (; std::abs(sum) >= WHEEL_DELTA; sum -= sum > 0 ? WHEEL_DELTA : -WHEEL_DELTA) {
-            const unsigned kept = buttons;
-            sendPointer(kept | (sum > 0 ? up : down));
+        const unsigned up = sideways ? 64 : 8, down = sideways ? 32 : 16, kept = buttons;
+        const int count = steps(sideways ? wheelX : wheelY, delta);
+        for (int i = 0; i < std::abs(count); ++i) {
+            sendPointer(kept | (count > 0 ? up : down));
             sendPointer(kept);
         }
     }
