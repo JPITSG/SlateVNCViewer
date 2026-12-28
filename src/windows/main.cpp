@@ -49,7 +49,6 @@ constexpr wchar_t controllerClass[] = L"SlateVNC.Viewer.Controller";
 struct Command {
     Profile profile;
     Credentials login;
-    Text saved; // The name of a saved connection.
     int listen = 0;
     bool connect = false, help = false;
     Text problem;
@@ -58,6 +57,20 @@ Command read(const Text& line) {
     Command c;
     int count = 0;
     auto words = CommandLineToArgvW((L"viewer " + line).c_str(), &count);
+    // A saved connection comes first, so the options change it for this session wherever they stand.
+    for (int i = 1; words && i + 1 < count; ++i)
+        if (!wcscmp(words[i], L"--connection")) {
+            c.problem = Text(L"There is no saved connection named ") + words[i + 1] + L".";
+            for (auto& p : loadProfiles())
+                if (!_wcsicmp(p.title().c_str(), words[i + 1])) {
+                    c.profile = p;
+                    c.connect = true;
+                    c.problem.clear();
+                    break;
+                }
+            break;
+        }
+    const bool saved = c.connect;
     for (int i = 1; words && i < count; ++i) {
         const Text word = words[i];
         const auto next = [&]() -> Text {
@@ -84,7 +97,7 @@ Command read(const Text& line) {
         else if (word == L"--gateway")
             p.gateway = next();
         else if (word == L"--connection")
-            c.saved = next();
+            next();
         else if (word == L"--encryption") {
             const wchar_t* modes[] = {L"automatic", L"required", L"off"};
             p.protection = Protection(choice(next(), modes));
@@ -101,6 +114,8 @@ Command read(const Text& line) {
             c.help = true;
         else if (word.rfind(L"--", 0) == 0)
             c.problem = L"There is no option " + word + L".";
+        else if (saved)
+            c.problem = L"Use a saved connection or " + word + L", not both.";
         else if (word.size() > 4 && !_wcsicmp(word.c_str() + word.size() - 4, L".vnc")) {
             if (readFile(word, p, c.login))
                 c.connect = true;
@@ -124,20 +139,7 @@ class Controller {
     HWND hwnd{};
     Manager manager;
     void obey(const Text& line) {
-        Command c = read(line);
-        if (!c.saved.empty() && c.problem.empty()) {
-            c.problem = L"There is no saved connection named " + c.saved + L".";
-            for (auto& p : loadProfiles())
-                if (!_wcsicmp(p.title().c_str(), c.saved.c_str())) {
-                    // Options only add to what was saved.
-                    p.viewOnly |= c.profile.viewOnly;
-                    p.fullScreen |= c.profile.fullScreen;
-                    c.problem.clear();
-                    if (!raiseSession(p.id)) openSession(p);
-                    break;
-                }
-            if (c.problem.empty()) return;
-        }
+        const Command c = read(line);
         if (!c.problem.empty() || c.help)
             ask(manager.hwnd, {.title = L"Slate VNC Viewer " SLATE_VERSION,
                                .heading = c.help ? L"Command line" : c.problem,
@@ -153,8 +155,10 @@ class Controller {
                                         {L"--encryption MODE", L"automatic, required or off"},
                                         {L"--quality LEVEL", L"automatic, lossless, high, medium or low"},
                                         {L"--listen [PORT]", L"Wait for servers that connect to this PC"}}});
-        else if (c.connect)
-            return openSession(c.profile, c.login);
+        else if (c.connect) {
+            if (!raiseSession(c.profile.id)) openSession(c.profile, c.login);
+            return;
+        }
         manager.open();
         if (c.listen) manager.listen(c.listen);
     }

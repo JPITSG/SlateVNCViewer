@@ -87,7 +87,7 @@ SlateVNCViewer.exe [address | file.vnc] [options]
 --listen [PORT]         Wait for servers that connect to this PC
 ```
 
-There is no option for a password, because other programs can read command lines.
+Together with a saved connection, the other options apply to that session only. There is no option for a password, because other programs can read command lines.
 
 ## Build from source
 
