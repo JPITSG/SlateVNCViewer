@@ -89,11 +89,15 @@ void Client::run(Socket socket) {
         link = std::make_unique<Link>(std::move(socket));
         if (stop) link->cancel();
     }
-    in = std::make_unique<Reader>(*link);
     struct End {
         Client& c;
-        ~End() { c.active = false; }
+        ~End() {
+            c.active = false;
+            // The window may show for hours why it ended. The server need not wait for that.
+            c.link->raw().finish();
+        }
     } end{*this};
+    in = std::make_unique<Reader>(*link);
     const Session session =
         authenticate(*link, *in, viewer, settings.login, settings.address.host, settings.protection);
     wipe(settings.login.password); // Nothing needs it any more.

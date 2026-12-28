@@ -25,7 +25,8 @@ class Socket {
     // Waits for data, for room to send if asked, or for wake(). False after the
     // timeout in milliseconds, -1 for none.
     bool wait(bool sending, int timeout);
-    void wake(); // From any thread.
+    void wake();   // From any thread.
+    void finish(); // Tells the other side that this was all, even while a thread still sends.
     std::string peer() const;
     double roundTrip() const; // What TCP measured, in milliseconds, or a negative number.
 };

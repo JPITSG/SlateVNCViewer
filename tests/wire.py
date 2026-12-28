@@ -880,6 +880,27 @@ def empty_rectangles(p):
             p.expect("^update")
 
 
+@check(["protection=1", "stay"])
+def refused_connection_ends(p):
+    p.version()
+    p.send("BB", 1, 2)  # Only a password, and nothing that encrypts.
+    p.expect("^ended .*does not offer encryption")
+    assert p.wire.receive() == b"", "the server still waits"
+
+
+@check(["stay"])
+def broken_connection_ends(p):
+    p.open()
+    p.send("B", 99)
+    p.expect("^ended ")
+    p.say("move 1 2 3")  # The window may still send something at that moment.
+    p.say("wait 20")
+    p.expect("^waited")
+    p.socket.settimeout(2)
+    while p.wire.receive():
+        pass
+
+
 @check()
 def slow_update_appears_early(p):
     p.open()

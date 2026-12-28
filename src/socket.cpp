@@ -39,8 +39,8 @@ int lastError() {
 bool busy(int e) {
     return e == WSAEWOULDBLOCK || e == WSAEINPROGRESS;
 }
-constexpr int refused = WSAECONNREFUSED, timedOut = WSAETIMEDOUT, unreachable = WSAEHOSTUNREACH,
-              noRoute = WSAENETUNREACH;
+constexpr int bothWays = SD_BOTH, refused = WSAECONNREFUSED, timedOut = WSAETIMEDOUT,
+              unreachable = WSAEHOSTUNREACH, noRoute = WSAENETUNREACH;
 struct Startup {
     Startup() {
         WSADATA data;
@@ -62,7 +62,8 @@ int lastError() {
 bool busy(int e) {
     return e == EAGAIN || e == EWOULDBLOCK || e == EINPROGRESS || e == EINTR;
 }
-constexpr int refused = ECONNREFUSED, timedOut = ETIMEDOUT, unreachable = EHOSTUNREACH, noRoute = ENETUNREACH;
+constexpr int bothWays = SHUT_RDWR, refused = ECONNREFUSED, timedOut = ETIMEDOUT, unreachable = EHOSTUNREACH,
+              noRoute = ENETUNREACH;
 void start() {
     static const auto old = signal(SIGPIPE, SIG_IGN);
     (void)old;
@@ -294,6 +295,9 @@ void Socket::wake() {
     const std::uint64_t one = 1;
     if (write(state->signal, &one, sizeof(one)) < 0) return;
 #endif
+}
+void Socket::finish() {
+    shutdown(state->handle, bothWays);
 }
 std::string Socket::peer() const {
     sockaddr_storage a{};

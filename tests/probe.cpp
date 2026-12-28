@@ -115,6 +115,7 @@ int main(int argc, char** argv) {
     Settings s;
     Probe probe;
     int listen = 0;
+    bool stay = false; // Like a window that shows why the session ended.
     if (argc < 2) return 2;
     if (std::string(argv[1]) == "--listen")
         listen = std::atoi(argv[2]);
@@ -131,6 +132,7 @@ int main(int argc, char** argv) {
         if (a.rfind("protection=", 0) == 0) s.protection = Protection(std::atoi(value.c_str()));
         if (a == "distrust") probe.trusting = false;
         if (a == "quiet") probe.quiet = true;
+        if (a == "stay") stay = true;
         if (a == "viewonly") s.viewOnly = true;
         wipe(a);
         wipe(value);
@@ -157,7 +159,7 @@ int main(int argc, char** argv) {
             probe.say(std::string("ended ") + e.what());
             result = 4;
         }
-        if (result) std::_Exit(result);
+        if (result && !stay) std::_Exit(result);
     });
     for (std::string line; std::getline(std::cin, line);) {
         std::istringstream words(line);
