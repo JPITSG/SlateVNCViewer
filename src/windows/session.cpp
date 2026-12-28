@@ -1169,8 +1169,8 @@ class SessionWindow final : public Shell, Viewer {
         case SendPrint:
             return keyboard.press({Print});
         case TypeClipboard:
-            if (auto text = clipboardText(nullptr)) {
-                typing = widen(*text).substr(0, 20000);
+            if (auto text = clipboardText(nullptr, 20000)) {
+                typing = widen(*text);
                 SetTimer(hwnd, typeTimer, 10, nullptr);
             }
             return;
@@ -1328,7 +1328,10 @@ class SessionWindow final : public Shell, Viewer {
         const DWORD now = GetClipboardSequenceNumber();
         if (now && now == clipboardSeen) return;
         clipboardSeen = now;
-        if (auto text = clipboardText(hwnd); text && !text->empty()) client->copy(*text);
+        // One character too many is enough to see that there are too many.
+        if (auto text = clipboardText(hwnd, Client::maxText + 1);
+            text && !text->empty() && !client->copy(*text))
+            tell(L"The text on the clipboard is too long for the server");
     }
     void receiveClipboard() {
         // A session in the background must not replace what someone copies elsewhere.

@@ -26,7 +26,8 @@ enum Pseudo : std::int32_t {
 };
 constexpr std::uint32_t textFormat = 1, clipCaps = 1u << 24, clipRequest = 1u << 25, clipPeek = 1u << 26,
                         clipNotify = 1u << 27, clipProvide = 1u << 28;
-constexpr size_t maxText = 16 << 20;
+// Common servers end the session if a message with text is longer than this.
+constexpr size_t maxMessage = 1 << 20;
 constexpr std::uint32_t fenceRequest = 1u << 31;
 
 std::string latinToUtf8(const std::string& s) {
@@ -539,8 +540,8 @@ void Client::extendedText(std::uint32_t size) {
         std::lock_guard lock(guard);
         if (flags & clipPeek)
             header(clipNotify | (outgoing.empty() ? 0 : textFormat));
-        else if (flags & textFormat && !settings.viewOnly)
-            provideText(out, outgoing);
+        else if (flags & textFormat && !settings.viewOnly && !provideText(out, outgoing))
+            viewer.log("The text on the clipboard is too long for the server");
     } else if (flags & clipProvide && flags & textFormat) {
         Bytes text;
         const size_t used = Inflater().all(data, text, maxText);
@@ -553,7 +554,7 @@ void Client::extendedText(std::uint32_t size) {
     }
     link->write(out);
 }
-void Client::provideText(Packet& out, const std::string& text) {
+bool Client::provideText(Packet& out, const std::string& text) {
     std::string windows;
     windows.reserve(text.size() + 64);
     for (char c : text) {
@@ -564,26 +565,31 @@ void Client::provideText(Packet& out, const std::string& text) {
     Packet plain;
     plain.u32(std::uint32_t(windows.size())).text(windows);
     const Bytes packed = deflate(plain);
+    if (packed.size() + 4 > maxMessage) return false;
     out.u32(6u << 24).u32(std::uint32_t(-std::int64_t(packed.size() + 4))).u32(clipProvide | textFormat);
     out.bytes(packed);
+    return true;
 }
-void Client::copy(const std::string& text) {
-    if (!active || !settings.clipboard || settings.viewOnly || text.size() > maxText) return;
+bool Client::copy(const std::string& text) {
+    if (!active || !settings.clipboard || settings.viewOnly) return true;
+    if (text.size() > maxText) return false;
     Packet out;
+    const std::uint32_t flags = clipboardFlags;
+    if (flags & clipProvide && text.size() * 2 <= clipboardLimit) {
+        if (!provideText(out, text)) return false;
+    } else if (flags & clipNotify)
+        out.u32(6u << 24).u32(std::uint32_t(-4)).u32(clipNotify | textFormat);
+    else {
+        const std::string latin = utf8ToLatin(text);
+        if (latin.size() > maxMessage) return false;
+        out.u32(6u << 24).u32(std::uint32_t(latin.size())).text(latin);
+    }
     {
         std::lock_guard lock(guard);
         outgoing = text;
     }
-    const std::uint32_t flags = clipboardFlags;
-    if (flags & clipProvide && text.size() * 2 <= clipboardLimit)
-        provideText(out, text);
-    else if (flags & clipNotify)
-        out.u32(6u << 24).u32(std::uint32_t(-4)).u32(clipNotify | textFormat);
-    else {
-        const std::string latin = utf8ToLatin(text);
-        out.u32(6u << 24).u32(std::uint32_t(latin.size())).text(latin);
-    }
     link->write(out);
+    return true;
 }
 
 void Client::pointer(int x, int y, unsigned mask) {

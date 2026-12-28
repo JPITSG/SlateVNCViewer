@@ -117,7 +117,7 @@ class Client {
     void fence();
     void serverText();
     void extendedText(std::uint32_t size);
-    void provideText(Packet&, const std::string&);
+    bool provideText(Packet&, const std::string&); // False if it is too long.
     void ping();
     void settlePointer();
     void sendPointer();
@@ -137,7 +137,9 @@ class Client {
     void key(bool down, std::uint32_t keysym, std::uint32_t scanCode);
     int serverLocks() const { return locks; }
     bool usesScanCodes() const { return scanCodes; }
-    void copy(const std::string& text);
+    // Offers text to the server. Returns false if it is too long for that.
+    bool copy(const std::string& text);
+    static constexpr size_t maxText = 16 << 20;
     void refresh();
     void show(bool visible); // Pauses updates while nobody can see them.
     void prefer(Quality, std::int32_t encoding);

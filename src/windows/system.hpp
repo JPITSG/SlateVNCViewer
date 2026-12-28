@@ -4,7 +4,8 @@
 
 namespace slate {
 bool setText(HWND, const Text&);
-std::optional<std::string> clipboardText(HWND);
+// Text with \n line ends, up to this many characters. Leaves out what this window put there.
+std::optional<std::string> clipboardText(HWND, size_t most);
 bool setPicture(HWND, HBITMAP); // Also hands over the bitmap if it succeeds.
 bool systemDark();
 // Whether Windows trusts these certificates for the host.

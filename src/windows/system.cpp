@@ -60,7 +60,7 @@ bool setText(HWND owner, const Text& value) {
     CloseClipboard();
     return copied;
 }
-std::optional<std::string> clipboardText(HWND owner) {
+std::optional<std::string> clipboardText(HWND owner, size_t most) {
     if ((owner && GetClipboardOwner() == owner) || !IsClipboardFormatAvailable(CF_UNICODETEXT) ||
         !openClipboard(owner))
         return {};
@@ -68,7 +68,7 @@ std::optional<std::string> clipboardText(HWND owner) {
     auto data = GetClipboardData(CF_UNICODETEXT);
     if (auto p = data ? static_cast<const wchar_t*>(GlobalLock(data)) : nullptr) {
         Text text;
-        for (size_t i = 0; i < GlobalSize(data) / 2 && p[i]; ++i)
+        for (size_t i = 0, size = GlobalSize(data) / 2; i < size && p[i] && text.size() < most; ++i)
             if (p[i] != L'\r') text.push_back(p[i]);
         GlobalUnlock(data);
         result = narrow(text);

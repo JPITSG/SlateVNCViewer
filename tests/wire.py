@@ -757,6 +757,38 @@ def plain_clipboard(p):
 
 
 @check()
+def long_clipboard(p):
+    p.open()
+    p.say("copy " + "x" * (1 << 20))
+    assert p.until(6)[0] == 1 << 20
+    # Servers hang up if the message is any longer.
+    p.say("copy " + "x" * ((1 << 20) + 1))
+    p.expect("^too long$")
+    p.say("copy short")
+    assert p.until(6) == (5, b"short")
+
+
+@check()
+def long_unicode_clipboard(p):
+    p.open()
+    p.send(struct.pack(">B3xiII", 3, -8, 0x1F000001, 0))
+    p.until(6)
+    ask = struct.pack(">B3xiI", 3, -4, 1 << 25 | 1)
+    p.say("copy " + "long text " * 200000)
+    assert p.until(6) == (-4, struct.pack(">I", 1 << 27 | 1))
+    p.send(ask)
+    size, data = p.until(6)
+    assert zlib.decompress(data[4:])[4:] == b"long text " * 200000 + b"\0"
+    # The same length, but it does not become smaller.
+    p.say("copy " + os.urandom(1000000).hex())
+    assert p.until(6) == (-4, struct.pack(">I", 1 << 27 | 1))
+    p.send(ask)
+    p.expect("^log The text on the clipboard is too long")
+    p.say("copy short")
+    assert p.until(6) == (-4, struct.pack(">I", 1 << 27 | 1))
+
+
+@check()
 def unicode_clipboard(p):
     p.open()
     assert CLIP in p.offered

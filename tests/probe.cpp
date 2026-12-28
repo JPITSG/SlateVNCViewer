@@ -151,7 +151,7 @@ int main(int argc, char** argv) {
             words >> x >> y >> buttons;
             client.pointer(x, y, buttons);
         }
-        if (command == "copy") client.copy(line.size() > 5 ? line.substr(5) : "");
+        if (command == "copy" && !client.copy(line.size() > 5 ? line.substr(5) : "")) probe.say("too long");
         if (command == "resize") {
             int w = 0, h = 0;
             words >> w >> h;
