@@ -49,7 +49,7 @@ Click **Listen** if the other side has to start the connection, for example behi
 
 ## Keyboard
 
-Each key is sent as a symbol in your keyboard layout. If the server supports it, the viewer adds the position of the key, so games and other layouts work. AltGr, dead keys and input methods work as they do in Windows. The viewer releases all keys when it loses the focus.
+Each key is sent as a symbol in your keyboard layout. If the server supports it, the viewer adds the position of the key, so games and other layouts work. AltGr and dead keys work as they do in Windows. Input methods of this PC, such as the Japanese one, are off in a session, because the remote computer has its own. The viewer releases all keys when it loses the focus.
 
 | Keys | Action |
 | --- | --- |
