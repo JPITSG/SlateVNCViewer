@@ -255,7 +255,6 @@ class SessionWindow final : public Shell, Viewer {
         std::lock_guard lock(talk);
         about = s;
         remoteName = name;
-        login = client->options().login;
         established = true;
     }
     void renamed(const std::string& name) override {

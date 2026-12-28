@@ -131,7 +131,6 @@ class Client {
     void run();
     void run(Socket); // For a server that connected to this PC.
     void cancel();
-    const Settings& options() const { return settings; } // Holds the login that worked.
 
     // Buttons are a bit each: left, middle, right, wheel up, down, left, right, back, forward.
     void pointer(int x, int y, unsigned buttons);
