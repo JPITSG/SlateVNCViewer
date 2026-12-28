@@ -968,10 +968,13 @@ def fences(p):
     flags, payload = p.until(248)  # The viewer measures the delay the same way.
     assert flags == 0x80000000
     p.send(struct.pack(">B3xIB", 248, 0, len(payload)) + payload)
-    time.sleep(0.05)
-    p.say("stats")
-    latency = float(re.search(r"latency=([\d.e+-]+)", p.expect("^stats"))[1])
-    assert 0 < latency < 200
+    # Answers to pings that the viewer never sent, from before time began and from the future.
+    for made_up in (bytes(7) + b"\x80", bytes(8), b"\xff" * 8, b"\xff" * 7 + b"\x7f"):
+        p.send(struct.pack(">B3xIB", 248, 0, 8) + made_up)
+        time.sleep(0.03)
+        p.say("stats")
+        latency = float(re.search(r"latency=([\d.e+-]+)", p.expect("^stats"))[1])
+        assert 0 < latency < 200, latency
 
 
 @check()

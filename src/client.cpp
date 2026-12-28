@@ -505,7 +505,9 @@ void Client::fence() {
     if (size == 8) {
         std::int64_t sent;
         std::memcpy(&sent, payload.data(), 8);
-        const double took = milliseconds(Clock::now().time_since_epoch() - Clock::duration(sent));
+        const std::int64_t now = Clock::now().time_since_epoch().count();
+        if (sent <= 0 || sent > now) return; // No answer to a ping from here.
+        const double took = milliseconds(Clock::duration(now - sent));
         // A delay behind a large update is over soon, so the number falls faster than it rises.
         const double share = latency < 0 ? 1 : took < latency ? 0.8 : 0.3;
         latency = latency * (1 - share) + took * share;
