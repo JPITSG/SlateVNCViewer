@@ -172,6 +172,7 @@ class SessionWindow final : public Shell, Viewer {
         barTimer,
         typeTimer,
         hintTimer,
+        clipboardTimer,
         restTimer
     };
 
@@ -1416,10 +1417,12 @@ class SessionWindow final : public Shell, Viewer {
             return;
         const DWORD now = GetClipboardSequenceNumber();
         if (now && now == clipboardSeen) return;
-        clipboardSeen = now;
         // One character too many is enough to see that there are too many.
-        if (auto text = clipboardText(hwnd, Client::maxText + 1);
-            text && !text->empty() && !client->copy(*text))
+        bool taken = false;
+        const auto text = clipboardText(hwnd, Client::maxText + 1, &taken);
+        if (taken) return clipboardLater();
+        clipboardSeen = now;
+        if (text && !text->empty() && !client->copy(*text))
             tell(L"The text on the clipboard is too long for the server");
     }
     void receiveClipboard() {
@@ -1441,9 +1444,17 @@ class SessionWindow final : public Shell, Viewer {
             if (c == L'\n') out += L'\r';
             if (c) out += c;
         }
-        setText(hwnd, out);
+        bool taken = false;
+        setText(hwnd, out, &taken);
+        if (taken) {
+            std::lock_guard lock(talk);
+            if (copiedText.empty()) copiedText.swap(text);
+            return clipboardLater();
+        }
         clipboardSeen = clipboardMine = GetClipboardSequenceNumber();
     }
+    // Another program has the clipboard open. Tries again soon, but no input waits for that.
+    void clipboardLater() { SetTimer(hwnd, clipboardTimer, 15, nullptr); }
 
     // --- Keyboard and mouse ---
     void grab() {
@@ -1717,6 +1728,11 @@ class SessionWindow final : public Shell, Viewer {
                 resting = false;
                 for (UINT event = promptEvent; event < pictureEvent; ++event)
                     hear(event);
+            }
+            if (wp == clipboardTimer) {
+                KillTimer(hwnd, clipboardTimer);
+                receiveClipboard();
+                shareClipboard();
             }
             if (wp == hintTimer) {
                 KillTimer(hwnd, hintTimer);

@@ -42,13 +42,13 @@ The older servers send parts of a picture as Raw when RRE would be larger. These
 
 ## Windows application
 
-Versions up to 1.0.51 ran under Wine 64-bit on a virtual display, at 100 % and 200 % scaling, against TigerVNC 1.13.1, the Slate VNC fixture and small servers written in Python. These were checked in the window:
+Every version so far ran under Wine 64-bit on a virtual display, at 100 % and 200 % scaling, against TigerVNC 1.13.1, the Slate VNC fixture and small servers written in Python. These were checked in the window, and again after changes that could affect them:
 
-- Saving, finding, importing, dropping and deleting connections, double clicks, the command line, both themes, help and the activity log
+- Saving, finding, importing, dropping and deleting connections, also by keyboard, double clicks, the command line, both themes, help and the activity log
 - Questions about new and changed keys, certificates that Windows trusts, a server that stops encrypting, wrong, corrected and remembered passwords, and reconnecting
 - Keys with modifiers, Ctrl+Alt+Del, Alt+Tab, AltGr, text from programs that type, mouse buttons and positions as the remote side received them, also while a server floods the viewer with messages
 - Keys that are down when the window loses the keyboard, and their release at the server
-- Text clipboard in both directions, which side wins after a change on both, typing the clipboard, and saved and copied pictures
+- Text clipboard in both directions, also while another program keeps it open, which side wins after a change on both, typing the clipboard, and saved and copied pictures
 - Scaling from 50 % to 200 %, moving at the edges, full screen, fewer colors, resizing the remote screen, and screens from 0 × 0 to 20,000 × 12,000 pixels
 - View only with the pointer of the server, pointer shapes, minimizing, power control and servers that connect to the viewer
 - Closing a session at any moment, also while a server keeps the viewer as busy as it can

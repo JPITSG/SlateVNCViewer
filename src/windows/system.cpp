@@ -21,12 +21,12 @@ std::string narrow(const Text& s) {
 }
 
 namespace {
-// Another program can have the clipboard open for a moment.
-bool openClipboard(HWND owner) {
-    for (int tries = 0; tries < 5; ++tries) {
+bool openClipboard(HWND owner, bool* busy = nullptr) {
+    for (int tries = busy ? 1 : 5;; Sleep(5)) {
         if (OpenClipboard(owner)) return true;
-        Sleep(5);
+        if (!--tries) break;
     }
+    if (busy) *busy = true;
     return false;
 }
 bool isDark(const wchar_t* path, const wchar_t* name) {
@@ -44,8 +44,8 @@ struct Blob {
     }
 };
 } // namespace
-bool setText(HWND owner, const Text& value) {
-    if (!openClipboard(owner)) return false;
+bool setText(HWND owner, const Text& value, bool* busy) {
+    if (!openClipboard(owner, busy)) return false;
     bool copied = false;
     const size_t size = (value.size() + 1) * sizeof(wchar_t);
     HGLOBAL data = GlobalAlloc(GMEM_MOVEABLE, size);
@@ -60,9 +60,9 @@ bool setText(HWND owner, const Text& value) {
     CloseClipboard();
     return copied;
 }
-std::optional<std::string> clipboardText(HWND owner, size_t most) {
+std::optional<std::string> clipboardText(HWND owner, size_t most, bool* busy) {
     if ((owner && GetClipboardOwner() == owner) || !IsClipboardFormatAvailable(CF_UNICODETEXT) ||
-        !openClipboard(owner))
+        !openClipboard(owner, busy))
         return {};
     std::optional<std::string> result;
     auto data = GetClipboardData(CF_UNICODETEXT);
