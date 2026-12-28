@@ -104,11 +104,11 @@ class Negotiation {
 
     // Puts what this viewer prefers first. Types that are missing here are not supported.
     std::uint32_t choose(const std::vector<std::uint32_t>& offered, bool insideTls) {
-        // Some encrypt the session and some only the login. Neither works inside TLS again.
-        std::vector<std::uint32_t> order, secure, partly;
+        std::vector<std::uint32_t> order, secure;
         const bool encrypt = protection != Protection::Off;
         const bool open = protection != Protection::Required || insideTls;
         const bool named = !login.user.empty();
+        // Encryption of any kind does not work inside TLS again.
         if (!insideTls) {
             secure = {VeNCrypt, TlsAuth, X509Open};
             if (named)
@@ -116,21 +116,20 @@ class Negotiation {
             else
                 secure.insert(secure.end(), {X509Vnc, X509Plain, TlsOpen, TlsVnc, TlsPlain});
             secure.insert(secure.end(), {Ra2Large, Ra2});
-            partly = {Ra2LargeOpen, Ra2Open};
         }
         if (encrypt) order = secure;
         if (open) {
             order.push_back(Open);
-            if (encrypt) order.insert(order.end(), partly.begin(), partly.end());
+            if (encrypt && !insideTls) order.insert(order.end(), {Ra2LargeOpen, Ra2Open});
             if (named)
                 order.insert(order.end(), {MsLogon2, Apple, VncAuth});
             else
                 order.insert(order.end(), {VncAuth, MsLogon2, Apple});
             order.insert(order.end(), {TightAuth, Plain});
         }
-        if (!encrypt) {
+        if (!encrypt && !insideTls) {
             // The last resort for a server that offers nothing else.
-            order.insert(order.end(), partly.begin(), partly.end());
+            order.insert(order.end(), {Ra2LargeOpen, Ra2Open});
             order.insert(order.end(), secure.begin(), secure.end());
         }
         for (auto type : order)
