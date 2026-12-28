@@ -102,9 +102,19 @@ int localLocks() {
 }
 } // namespace
 
+bool Keyboard::early(const MSG& m) {
+    if (m.message == grabbed) return std::int32_t(std::uint32_t(m.lParam >> 32) - arrived) > 0;
+    if (m.message == WM_KEYDOWN || m.message == WM_KEYUP || m.message == WM_SYSKEYDOWN ||
+        m.message == WM_SYSKEYUP)
+        ++arrived;
+    return false;
+}
 bool Keyboard::message(UINT msg, WPARAM wp, LPARAM lp) {
     const UINT vk = UINT(wp);
-    if (msg == grabbed) return key(vk, UINT(lp & 0xff), lp & 0x100, !(lp & 0x200), lp & 0x400);
+    if (msg == grabbed) {
+        arrived = std::uint32_t(lp >> 32);
+        return key(vk, UINT(lp & 0xff), lp & 0x100, !(lp & 0x200), lp & 0x400);
+    }
     if (msg == WM_CHAR) {
         // From an on-screen keyboard or a program that types text.
         const auto c = wchar_t(wp);
@@ -293,6 +303,7 @@ void Keyboard::grab(HWND h) {
     window = h;
     if (h && !hook) {
         listener = this;
+        passed = arrived = 0;
         hook = SetWindowsHookExW(WH_KEYBOARD_LL, filter, module(), 0);
     } else if (!h && hook) {
         UnhookWindowsHookEx(std::exchange(hook, nullptr));
@@ -312,14 +323,18 @@ bool Keyboard::take(const KBDLLHOOKSTRUCT& k, bool down) {
     if (!mine) return false;
     if (!down) taken.erase(k.vkCode);
     PostMessageW(window, grabbed, k.vkCode,
-                 LPARAM((k.scanCode & 0xff) | (k.flags & LLKHF_EXTENDED ? 0x100 : 0) | (down ? 0 : 0x200) |
+                 LPARAM(std::uint64_t(passed) << 32 | (k.scanCode & 0xff) |
+                        (k.flags & LLKHF_EXTENDED ? 0x100 : 0) | (down ? 0 : 0x200) |
                         (repeated ? 0x400 : 0)));
     return true;
 }
 LRESULT CALLBACK Keyboard::filter(int code, WPARAM wp, LPARAM lp) {
-    if (code == HC_ACTION && listener && GetForegroundWindow() == listener->window &&
+    const bool mine = code == HC_ACTION && listener && GetForegroundWindow() == listener->window;
+    if (mine &&
         listener->take(*reinterpret_cast<KBDLLHOOKSTRUCT*>(lp), wp == WM_KEYDOWN || wp == WM_SYSKEYDOWN))
         return 1;
-    return CallNextHookEx(nullptr, code, wp, lp);
+    const LRESULT kept = CallNextHookEx(nullptr, code, wp, lp);
+    if (mine && !kept && listener) ++listener->passed;
+    return kept;
 }
 } // namespace slate

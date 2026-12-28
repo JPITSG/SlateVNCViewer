@@ -13,6 +13,9 @@ class Keyboard {
     ~Keyboard() { grab(nullptr); }
     // Handles a keyboard message. Windows should see it too if this returns false.
     bool message(UINT, WPARAM, LPARAM);
+    // Counts a keyboard message. A grabbed key overtakes keys that Windows still keeps in
+    // line. Returns true while some of them have to come first.
+    bool early(const MSG&);
     // Passes on the Windows key, Alt+Tab and the like as well, or no longer without a window.
     void grab(HWND);
     void release();                                           // Every key that is still down.
@@ -28,8 +31,9 @@ class Keyboard {
     std::set<UINT> taken;               // Keys that Windows did not get.
     HWND window{};
     HHOOK hook{};
-    wchar_t accent{}; // A dead key that waits for its letter.
-    wchar_t half{};   // The first part of a character that arrives in two.
+    std::uint32_t passed{}, arrived{}; // Keys that Windows did get, and those that came back.
+    wchar_t accent{};                  // A dead key that waits for its letter.
+    wchar_t half{};                    // The first part of a character that arrives in two.
     bool scanCodes{}, thirdLevel{};
     int locks = -1, corrected = -1;
     ULONGLONG correctedAt{};

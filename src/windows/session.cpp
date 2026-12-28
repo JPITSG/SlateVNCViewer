@@ -1443,6 +1443,11 @@ class SessionWindow final : public Shell, Viewer {
         const bool typed = m.message >= WM_KEYFIRST && m.message <= WM_KEYLAST;
         if (state != State::Live || m.hwnd != hwnd || (!typed && m.message != Keyboard::grabbed))
             return state != State::Live && Shell::translate(m);
+        for (MSG before; keyboard.early(m);) {
+            // Without any in line, Windows used them for something else.
+            if (!PeekMessageW(&before, hwnd, WM_KEYFIRST, WM_KEYLAST, PM_REMOVE)) break;
+            if (!translate(before)) DispatchMessageW(&before);
+        }
         const bool down = m.message == WM_KEYDOWN || m.message == WM_SYSKEYDOWN;
         const bool up = m.message == WM_KEYUP || m.message == WM_SYSKEYUP;
         if (down && int(m.wParam) == swallowed) return true;
