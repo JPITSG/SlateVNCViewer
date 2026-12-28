@@ -52,7 +52,7 @@ class Manager final : public Shell {
     void paint(Draw&) override;
     void action(int id) override;
     void edited(int id) override;
-    void enter() override { connect(draft); }
+    void enter() override;
     void escape() override {}
     bool translate(MSG&) override;
     LRESULT handle(UINT, WPARAM, LPARAM) override;
@@ -64,6 +64,7 @@ class Manager final : public Shell {
     void paintActivity(Draw&, const Rect&);
     void message(const Text&, bool error = false);
     void filter();
+    bool listed() const; // Whether the list shows what the fields show.
     void reload();
     void edit(const Profile&);
     void select(int by);

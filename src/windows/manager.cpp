@@ -123,6 +123,9 @@ void Manager::filter() {
         if (matches(all[size_t(i)], words)) shown.push_back(i);
     firstRow = 0;
 }
+bool Manager::listed() const {
+    return std::any_of(shown.begin(), shown.end(), [this](int i) { return all[size_t(i)].id == draft.id; });
+}
 // The connection of a row or of its button. It can be gone by the time that somebody clicks there.
 const Profile* Manager::behind(int id) const {
     const int index = id - (id >= RowConnect ? RowConnect : Row);
@@ -174,9 +177,14 @@ void Manager::edit(const Profile& p) {
 }
 void Manager::edited(int id) {
     if (loading) return;
-    if (id == FilterField)
+    if (id == FilterField) {
         filter();
-    else {
+        // The fields follow to the first match, which is what the Return key then opens.
+        if (listed())
+            showRow();
+        else if (!changes)
+            select(1);
+    } else {
         changes = true;
         hint.clear();
         failed = false;
@@ -258,6 +266,11 @@ void Manager::connect(Profile p) {
     if (raiseSession(p.id)) return;
     message(L"");
     openSession(p, login);
+}
+void Manager::enter() {
+    // In the search field, it must not open something that was not found.
+    if (GetFocus() == fieldWindow(FilterField) && !listed()) return select(1);
+    connect(draft);
 }
 void Manager::remove() {
     if (draft.id.empty()) return edit({});
