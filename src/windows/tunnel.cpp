@@ -43,9 +43,12 @@ Tunnel::Tunnel(const Text& gateway, const Address& target) {
     // For SSH, the number after the colon always is a port.
     if (const auto colon = place.rfind(':'); colon != std::string::npos && place.find(':') == colon)
         place.insert(colon, ":");
-    const std::string all = user + place + target.host;
-    if (!parse(place, via) || via.host.empty() || via.host[0] == '-' || (!user.empty() && user[0] == '-') ||
-        all.find_first_of("\" \t\\\r\n") != std::string::npos)
+    // These go into a command line, where SSH must not take them for options. The name can have
+    // spaces and a domain, as in corp\alice.
+    if (!parse(place, via) || via.host.empty() || via.host[0] == '-' ||
+        (place + target.host).find_first_of("\" \t\\\r\n") != std::string::npos ||
+        (!user.empty() &&
+         (user[0] == '-' || user.back() == '\\' || user.find_first_of("\"\t\r\n") != std::string::npos)))
         throw Closed("Enter the SSH gateway as user@host or user@host:port");
     if (place.find(':') == std::string::npos) via.port = 22;
     port = freePort();
@@ -56,8 +59,8 @@ Tunnel::Tunnel(const Text& gateway, const Address& target) {
     std::string line = " -N -T -o LogLevel=ERROR -o ExitOnForwardFailure=yes -o ServerAliveInterval=15"
                        " -o ServerAliveCountMax=3 -o IPQoS=lowdelay -L 127.0.0.1:" +
                        std::to_string(port) + ":" + bracket(target.host) + ":" + std::to_string(target.port) +
-                       " -p " + std::to_string(via.port) + (user.empty() ? "" : " -l " + user) + " " +
-                       via.host;
+                       " -p " + std::to_string(via.port) + (user.empty() ? "" : " -l \"" + user + "\"") +
+                       " " + via.host;
     const Text exe = sshProgram();
     Text command = L"\"" + exe + L"\"" + widen(line);
     // SSH uses the helper if it has no console and thinks that there is a display.

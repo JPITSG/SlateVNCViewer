@@ -41,7 +41,7 @@ On the first connection, **Automatic** cannot tell whether someone on the way hi
 
 ### SSH gateway
 
-The viewer starts `ssh.exe` from `System32\OpenSSH` with a forwarded port that only listens on this PC. Your `~\.ssh\config`, keys and known hosts apply. Questions from SSH appear in a window of the viewer, which passes the answer on and does not keep it. SSH ends together with the session, even if the viewer crashes.
+The viewer starts `ssh.exe` from `System32\OpenSSH` with a forwarded port that only listens on this PC. For a Windows account, the user name can have a domain and spaces, as in `corp\alice@gateway`. Your `~\.ssh\config`, keys and known hosts apply. Questions from SSH appear in a window of the viewer, which passes the answer on and does not keep it. SSH ends together with the session, even if the viewer crashes.
 
 ## Waiting for a server
 
