@@ -56,7 +56,7 @@ Fill in **SSH gateway** as `user@host` or `user@host:port` to reach a server thr
 ## Low latency
 
 - Input leaves right away from the thread that receives it, and never waits for a picture.
-- The network thread decodes, uploads and presents by itself with Direct3D 11. It does not wait for the user interface or the vertical blank. If there is no usable graphics card, it draws with GDI. When the graphics card restarts, for example for a new driver, the picture comes back from the copy in memory.
+- The network thread decodes, uploads and presents by itself with Direct3D 11. It does not wait for the user interface or the vertical blank. If there is no usable graphics card, it draws with GDI and scales the picture itself. When the graphics card restarts, for example for a new driver, the picture comes back from the copy in memory.
 - Where the server supports it, updates arrive without a request for each. Otherwise, the viewer asks for the next update before it decodes the current one. Over a long line, it keeps several requests on the way, so the picture stays about as smooth as nearby.
 - Large rectangles are decoded while they arrive, and several at once on up to eight threads. Finished parts move to the graphics card while the rest is still on its way. Updates that take longer than 60 ms appear piece by piece.
 - The local pointer follows your hand immediately, with the shape that the server sends.

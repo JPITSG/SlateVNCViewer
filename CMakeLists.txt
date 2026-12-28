@@ -23,9 +23,9 @@ else()
   add_compile_options(-Wall -Wextra -Wpedantic)
 endif()
 
-# Everything that speaks the protocol. It builds and runs on Linux for the tests.
-add_library(rfb STATIC src/pixels.cpp src/damage.cpp src/inflate.cpp src/decoder.cpp src/socket.cpp src/link.cpp
-    src/crypto.cpp src/security.cpp src/client.cpp src/keysym.cpp src/address.cpp src/sync.cpp)
+# The protocol and everything else that needs no window. It builds and runs on Linux for the tests.
+add_library(rfb STATIC src/pixels.cpp src/scale.cpp src/damage.cpp src/inflate.cpp src/decoder.cpp src/socket.cpp
+    src/link.cpp src/crypto.cpp src/security.cpp src/client.cpp src/keysym.cpp src/address.cpp src/sync.cpp)
 target_include_directories(rfb PUBLIC src)
 target_link_libraries(rfb PUBLIC Threads::Threads slate_tls slate_jpeg zlib-ng::zlibstatic)
 if(WIN32)

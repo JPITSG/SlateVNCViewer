@@ -1,4 +1,5 @@
 #include "screen.hpp"
+#include "scale.hpp"
 #include <d3d11.h>
 #include <d3dcompiler.h>
 #include <dxgi1_5.h>
@@ -312,7 +313,7 @@ struct Surface::Gdi {
             for (int y = r.y; y < r.bottom(); ++y)
                 std::memcpy(image.pixels + size_t(y) * size_t(image.w) + r.x, f.at(r.x, y), size_t(r.w) * 4);
     }
-    // Draws a part of the window.
+    // Draws a part of the window. If the picture is scaled, that has to be the buffer.
     void part(HDC dc, const Canvas& source, const Layout& l, const Rect& area) {
         const Rect seen = intersect(area, l.target);
         if (seen != area) {
@@ -326,20 +327,8 @@ struct Surface::Gdi {
                    SRCCOPY);
             return;
         }
-        const int saved = SaveDC(dc);
-        IntersectClipRect(dc, seen.x, seen.y, seen.right(), seen.bottom());
-        SetStretchBltMode(dc, HALFTONE);
-        SetBrushOrgEx(dc, 0, 0, nullptr);
-        // Whole blocks of pixels on both sides keep the parts of a picture aligned.
-        const double sx = double(image.w) / l.target.w, sy = double(image.h) / l.target.h;
-        const int x0 = std::max(0, int((seen.x - l.target.x) * sx) - 2),
-                  y0 = std::max(0, int((seen.y - l.target.y) * sy) - 2),
-                  x1 = std::min(image.w, int((seen.right() - l.target.x) * sx) + 3),
-                  y1 = std::min(image.h, int((seen.bottom() - l.target.y) * sy) + 3);
-        const int left = l.target.x + int(x0 / sx + 0.5), top = l.target.y + int(y0 / sy + 0.5),
-                  right = l.target.x + int(x1 / sx + 0.5), bottom = l.target.y + int(y1 / sy + 0.5);
-        StretchBlt(dc, left, top, right - left, bottom - top, source.dc, x0, y0, x1 - x0, y1 - y0, SRCCOPY);
-        RestoreDC(dc, saved);
+        GdiFlush();
+        scale(image.pixels, image.w, image.h, back.pixels, back.w, l.target, seen);
     }
     void arrow(HDC dc, const Layout& l, const Pointer& p) {
         const auto& s = *p.shape;
@@ -372,10 +361,10 @@ struct Surface::Gdi {
             }
         const bool direct = !p.shape && l.target.w == image.w && l.target.h == image.h;
         const Canvas source(image);
-        if (direct || !back.resize(l.w, l.h))
+        if (direct)
             for (auto& r : parts)
                 part(front, source, l, r);
-        else {
+        else if (back.resize(l.w, l.h)) {
             const Canvas buffer(back);
             for (auto& r : parts) {
                 if (r.empty()) continue;
