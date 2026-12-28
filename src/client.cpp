@@ -28,6 +28,9 @@ constexpr std::uint32_t textFormat = 1, clipCaps = 1u << 24, clipRequest = 1u <<
                         clipNotify = 1u << 27, clipProvide = 1u << 28;
 // Common servers end the session if a message with text is longer than this.
 constexpr size_t maxMessage = 1 << 20;
+// Longer text only leaves when the server asks for it. Packing it takes a while, and
+// this way it does not hold up the user interface.
+constexpr size_t maxUnasked = 64 << 10;
 constexpr std::uint32_t fenceRequest = 1u << 31;
 
 std::string latinToUtf8(const std::string& s) {
@@ -537,10 +540,14 @@ void Client::extendedText(std::uint32_t size) {
     } else if (flags & clipNotify) {
         if (flags & textFormat) header(clipRequest | textFormat);
     } else if (flags & (clipRequest | clipPeek)) {
-        std::lock_guard lock(guard);
+        std::shared_ptr<const std::string> text;
+        {
+            std::lock_guard lock(guard);
+            text = outgoing;
+        }
         if (flags & clipPeek)
-            header(clipNotify | (outgoing.empty() ? 0 : textFormat));
-        else if (flags & textFormat && !settings.viewOnly && !provideText(out, outgoing))
+            header(clipNotify | (text->empty() ? 0 : textFormat));
+        else if (flags & textFormat && !settings.viewOnly && !provideText(out, *text))
             viewer.log("The text on the clipboard is too long for the server");
     } else if (flags & clipProvide && flags & textFormat) {
         Bytes text;
@@ -575,9 +582,10 @@ bool Client::copy(const std::string& text) {
     if (text.size() > maxText) return false;
     Packet out;
     const std::uint32_t flags = clipboardFlags;
-    if (flags & clipProvide && text.size() * 2 <= clipboardLimit) {
+    const bool notify = flags & clipNotify;
+    if (flags & clipProvide && text.size() * 2 <= clipboardLimit && (text.size() <= maxUnasked || !notify)) {
         if (!provideText(out, text)) return false;
-    } else if (flags & clipNotify)
+    } else if (notify)
         out.u32(6u << 24).u32(std::uint32_t(-4)).u32(clipNotify | textFormat);
     else {
         const std::string latin = utf8ToLatin(text);
@@ -585,8 +593,9 @@ bool Client::copy(const std::string& text) {
         out.u32(6u << 24).u32(std::uint32_t(latin.size())).text(latin);
     }
     {
+        auto next = std::make_shared<const std::string>(text);
         std::lock_guard lock(guard);
-        outgoing = text;
+        outgoing.swap(next);
     }
     link->write(out);
     return true;

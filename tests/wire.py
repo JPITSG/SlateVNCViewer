@@ -1075,6 +1075,22 @@ def long_unicode_clipboard(p):
 
 
 @check()
+def long_clipboard_waits_for_the_question(p):
+    p.open()
+    p.send(struct.pack(">B3xiII", 3, -8, 0x1F000001, 20 << 20))
+    p.until(6)
+    p.say("copy short")
+    size, data = p.until(6)
+    assert data[:4] == struct.pack(">I", 1 << 28 | 1) and zlib.decompress(data[4:])[4:] == b"short\0"
+    # The server would take this without asking, but packing it takes a while.
+    p.say("copy " + "long text " * 10000)
+    assert p.until(6) == (-4, struct.pack(">I", 1 << 27 | 1))
+    p.send(struct.pack(">B3xiI", 3, -4, 1 << 25 | 1))
+    size, data = p.until(6)
+    assert zlib.decompress(data[4:])[4:] == b"long text " * 10000 + b"\0"
+
+
+@check()
 def unicode_clipboard(p):
     p.open()
     assert CLIP in p.offered

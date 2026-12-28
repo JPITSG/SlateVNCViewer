@@ -71,16 +71,16 @@ class Client {
 
     // What the server supports, as far as it has said.
     std::atomic<bool> fences{}, resizable{}, scanCodes{}, moreButtons{}, restartable{};
-    std::atomic<std::uint32_t> clipboardFlags{};
+    std::atomic<std::uint32_t> clipboardFlags{}, clipboardLimit{};
     std::atomic<int> locks{-1}; // Scroll, Num and Caps Lock at the server, or -1 if unknown.
     std::atomic<bool> streaming{}, canStream{};
     std::atomic<int> stopped{}; // Confirmations still to come after turning streaming off.
     std::atomic<int> width{}, height{};
-    std::uint32_t clipboardLimit = 0;
 
     Mutex guard; // For the following, which the user interface changes.
     std::vector<Screen> screens;
-    std::string outgoing; // Text that the server may ask for.
+    // Text that the server may ask for.
+    std::shared_ptr<const std::string> outgoing = std::make_shared<const std::string>();
     unsigned buttons = 0;
     int pointerX = 0, pointerY = 0;
     bool pointerWaits = false; // For the network, which is behind.
