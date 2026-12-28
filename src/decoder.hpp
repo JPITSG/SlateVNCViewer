@@ -2,11 +2,10 @@
 #include "inflate.hpp"
 #include "pixels.hpp"
 #include "reader.hpp"
+#include "sync.hpp"
 #include <atomic>
-#include <condition_variable>
 #include <deque>
 #include <exception>
-#include <mutex>
 #include <thread>
 
 namespace slate {
@@ -33,8 +32,8 @@ class Decoder {
     Framebuffer& screen;
     Converter pixels;
     Inflater streams[6]; // Four for Tight, then ZRLE and Zlib.
-    std::mutex guard;
-    std::condition_variable work, progress;
+    Mutex guard;
+    Condition work, progress;
     std::deque<std::unique_ptr<Job>> queue; // In the order they arrived.
     std::vector<std::unique_ptr<Job>> spare;
     std::exception_ptr failure;
@@ -47,7 +46,7 @@ class Decoder {
     std::unique_ptr<Job> fresh(const Rect&, int kind);
     void submit(std::unique_ptr<Job>, bool last);
     Job* next();
-    bool help(std::unique_lock<std::mutex>&, Tools&);
+    bool help(std::unique_lock<Mutex>&, Tools&);
     void run(Job&, Tools&);
     void loop();
     void raw(const Rect&, bool last);

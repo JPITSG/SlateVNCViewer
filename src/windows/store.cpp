@@ -1,6 +1,5 @@
 #include "store.hpp"
 #include <objbase.h>
-#include <mutex>
 #include <tuple>
 
 namespace slate {
@@ -142,7 +141,7 @@ bool save(Profile& p) {
            r.set(L"Window", REG_BINARY, &p.place, sizeof(p.place));
 }
 bool updateProfile(const Text& id, const std::function<void(Profile&)>& edit) {
-    static std::mutex guard;
+    static Mutex guard;
     std::lock_guard lock(guard);
     for (auto& p : loadProfiles())
         if (p.id == id) {

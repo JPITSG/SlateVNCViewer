@@ -72,7 +72,7 @@ class Client {
     std::atomic<int> width{}, height{};
     std::uint32_t clipboardLimit = 0;
 
-    std::mutex guard; // For the following, which the user interface changes.
+    Mutex guard; // For the following, which the user interface changes.
     std::vector<Screen> screens;
     std::string outgoing; // Text that the server may ask for.
     unsigned buttons = 0;

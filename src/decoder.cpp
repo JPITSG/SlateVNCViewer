@@ -221,7 +221,7 @@ Decoder::Job* Decoder::next() {
     return nullptr;
 }
 // Runs one job if there is any. Leaves the lock held.
-bool Decoder::help(std::unique_lock<std::mutex>& lock, Tools& tools) {
+bool Decoder::help(std::unique_lock<Mutex>& lock, Tools& tools) {
     Job* job = next();
     if (!job) return false;
     job->state = Job::Running;

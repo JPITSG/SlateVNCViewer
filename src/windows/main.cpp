@@ -11,7 +11,7 @@
 namespace slate {
 namespace app {
 namespace {
-std::mutex guard;
+Mutex guard;
 std::deque<Event> events;
 HWND watcher{};
 } // namespace

@@ -11,15 +11,14 @@
 #include <gdiplus.h>
 #include <imm.h>
 #include <windowsx.h>
-#include <condition_variable>
 #include <cmath>
 #include <map>
 
 namespace slate {
 namespace {
 enum { QualityTo = 1100, ColorsTo = 1200, EncodingTo = 1300, EncodingEnd = 1400 }; // Menu choices.
-std::mutex sessionsGuard;
-std::condition_variable sessionsChanged;
+Mutex sessionsGuard;
+Condition sessionsChanged;
 std::map<HWND, Text> sessions; // The saved connection of each window.
 int running{};
 
@@ -218,8 +217,8 @@ class SessionWindow final : public Shell, Viewer {
     std::unique_ptr<Overlay> toolbar, info;
 
     // Between the network thread and this window.
-    mutable std::mutex talk;
-    std::condition_variable answered;
+    mutable Mutex talk;
+    Condition answered;
     enum class Answer { None, Yes, No } answer = Answer::None;
     State question{};
     Credentials login;
@@ -234,7 +233,7 @@ class SessionWindow final : public Shell, Viewer {
     std::atomic<bool> first{};
 
     // Where the picture goes. Both threads arrange it, so a new size shows right away.
-    std::mutex sizes;
+    Mutex sizes;
     int areaW{}, areaH{}, remoteW{}, remoteH{}, panX{}, panY{}, zoom{}; // In percent, or 0 to fit.
     Rect target;
     Color shade{};
@@ -335,7 +334,7 @@ class SessionWindow final : public Shell, Viewer {
         return true;
     }
     // Waits for the user.
-    bool askUser(State kind, std::unique_lock<std::mutex>& lock) {
+    bool askUser(State kind, std::unique_lock<Mutex>& lock) {
         answer = Answer::None;
         question = kind;
         prompting = true;

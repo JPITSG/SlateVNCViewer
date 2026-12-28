@@ -9,7 +9,7 @@ namespace {
 constexpr UINT themeEvent = WM_APP + 1;
 constexpr UINT_PTR tipTimer = 90;
 std::atomic<bool> nightMode{};
-std::mutex windowsGuard;
+Mutex windowsGuard;
 std::set<HWND>& windows() {
     static std::set<HWND> all;
     return all;

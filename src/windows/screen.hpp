@@ -38,8 +38,8 @@ class Surface {
     struct Gpu;
     struct Gdi;
     std::function<void()> trouble;
-    std::mutex guard;     // For what draws.
-    std::mutex wishGuard; // For what to draw.
+    Mutex guard;     // For what draws.
+    Mutex wishGuard; // For what to draw.
     HWND window{};
     std::unique_ptr<Gpu> gpu;
     std::unique_ptr<Gdi> gdi;

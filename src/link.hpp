@@ -2,8 +2,8 @@
 #include "crypto.hpp"
 #include "reader.hpp"
 #include "socket.hpp"
+#include "sync.hpp"
 #include <functional>
-#include <mutex>
 #include <optional>
 
 namespace slate {
@@ -20,8 +20,8 @@ class Link final : public Source {
     struct Tls;
     Socket socket;
     std::atomic<bool> stopping{}, full{};
-    std::mutex guard; // For everything below.
-    Bytes out;        // What did not fit yet.
+    Mutex guard; // For everything below.
+    Bytes out;   // What did not fit yet.
     size_t sent = 0;
     std::unique_ptr<Tls> tls;
     struct Sealed {
