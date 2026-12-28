@@ -20,8 +20,9 @@ class Link final : public Source {
     struct Tls;
     Socket socket;
     std::atomic<bool> stopping{}, full{};
-    Mutex guard; // For everything below.
-    Bytes out;   // What did not fit yet.
+    std::atomic<const char*> failure{}; // Why nothing can be sent any more.
+    Mutex guard;                        // For everything below.
+    Bytes out;                          // What did not fit yet.
     size_t sent = 0;
     std::unique_ptr<Tls> tls;
     struct Sealed {
@@ -37,8 +38,11 @@ class Link final : public Source {
     std::unique_ptr<Byte[]> ahead{new Byte[capacity]};
     size_t begin = 0, end = 0;
 
+    // None of these throw, because the TLS library calls them. The reading thread
+    // reports a failure once there is nothing left to read.
     void push(View);
     void flush();
+    void fail(const char* why);
     bool catchUp();
     // Like Socket's. The first reads ahead, the others return data after decryption.
     int more();

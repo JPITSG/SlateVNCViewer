@@ -21,7 +21,7 @@ class Socket {
     // Tries every address of the host, starting the next one before the last gives up.
     static Socket connect(const Address&, const std::atomic<bool>& stop, int timeout = 15000);
     int receive(Byte*, size_t);    // 0 at the end, -1 if there is nothing yet.
-    int send(const Byte*, size_t); // -1 if there is no room yet.
+    int send(const Byte*, size_t); // -1 if there is no room yet, 0 if the connection is lost.
     // Waits for data, for room to send if asked, or for wake(). False after the
     // timeout in milliseconds, -1 for none.
     bool wait(bool sending, int timeout);

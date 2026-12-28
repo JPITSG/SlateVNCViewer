@@ -261,8 +261,7 @@ int Socket::send(const Byte* from, size_t size) {
     const auto n =
         ::send(state->handle, reinterpret_cast<const char*>(from), int(std::min<size_t>(size, 1 << 30)), 0);
     if (n >= 0) return int(n);
-    if (busy(lastError())) return -1;
-    throw Closed("The connection was lost");
+    return busy(lastError()) ? -1 : 0;
 }
 bool Socket::wait(bool sending, int timeout) {
 #ifdef _WIN32

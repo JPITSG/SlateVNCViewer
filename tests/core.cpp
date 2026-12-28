@@ -558,6 +558,35 @@ static void testKeysyms() {
     CHECK(keysym(0x1f600) == 0x0101f600 && keysym(8) == 0 && deadKeysym(0xb4) == 0xfe51);
 }
 
+// A server that stops reading. Writing never waits, and reading says so in the end.
+static void testStalledServer() {
+    const int port = freePort();
+    Listener listener(port);
+    const std::atomic<bool> stop{};
+    Link link(Socket::connect({"127.0.0.1", port}, stop));
+    const auto server = listener.accept(5000);
+    CHECK(server);
+    if (!server) return;
+    const Bytes block(1 << 20, 1), last{42};
+    CHECK(!link.congested());
+    for (int i = 0; i < 80; ++i)
+        link.write(block);
+    CHECK(link.congested());
+    link.patience = 500;
+    link.idle = [&] { link.cancel(); };
+    // What the server had sent still arrives.
+    CHECK(server->send(last.data(), 1) == 1);
+    std::string why;
+    Byte got = 0;
+    try {
+        CHECK(link.read(&got, 1) == 1 && got == 42);
+        link.read(&got, 1);
+    } catch (const Closed& e) {
+        why = e.what();
+    }
+    CHECK(why == "The server stopped reading");
+}
+
 // Pass a number to decode that many different sets of random pictures.
 int main(int count, char** arguments) {
     const unsigned rounds = count > 1 ? unsigned(std::max(1, std::atoi(arguments[1]))) : 1;
@@ -571,6 +600,7 @@ int main(int count, char** arguments) {
     testAddress();
     testCrypto();
     testKeysyms();
+    testStalledServer();
     std::cout << (failures ? "Failed" : "All unit tests passed") << std::endl;
     return failures != 0;
 }

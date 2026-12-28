@@ -77,16 +77,23 @@ struct Link::Tls {
 Link::Link(Socket s) : socket(std::move(s)) {}
 Link::~Link() = default;
 
+void Link::fail(const char* why) {
+    const char* none = nullptr;
+    failure.compare_exchange_strong(none, why);
+    socket.wake();
+}
 void Link::push(View data) {
+    if (failure) return;
     // Skip the queue while it is empty, which is nearly always.
     while (out.empty() && !data.empty()) {
         const int n = socket.send(data.data(), data.size());
+        if (!n) return fail("The connection was lost");
         if (n < 0) break;
         bytesOut += std::uint64_t(n);
         data = data.subspan(size_t(n));
     }
     if (data.empty()) return;
-    if (out.size() > 64 << 20) throw Closed("The server stopped reading");
+    if (out.size() > 64 << 20) return fail("The server stopped reading");
     out.insert(out.end(), data.begin(), data.end());
     full = true;
     socket.wake(); // The reading thread sends the rest once there is room.
@@ -94,6 +101,7 @@ void Link::push(View data) {
 void Link::flush() {
     while (sent < out.size()) {
         const int n = socket.send(out.data() + sent, out.size() - sent);
+        if (!n) return fail("The connection was lost");
         if (n < 0) return;
         bytesOut += std::uint64_t(n);
         sent += size_t(n);
@@ -104,31 +112,26 @@ void Link::flush() {
 }
 void Link::write(View data) {
     std::lock_guard lock(guard);
-    if (stopping || data.empty()) return;
-    try {
-        if (tls) {
-            while (!data.empty()) {
-                ERR_clear_error();
-                const int n = SSL_write(tls->ssl, data.data(), int(data.size()));
-                if (n <= 0) throw Closed("The encrypted connection failed");
-                data = data.subspan(size_t(n));
-            }
-        } else if (sealed) {
-            while (!data.empty()) {
-                const size_t n = std::min<size_t>(data.size(), 8192);
-                Bytes message(2 + n + Eax::tagSize);
-                message[0] = Byte(n >> 8);
-                message[1] = Byte(n);
-                sealed->write.seal({message.data(), 2}, data.first(n), message.data() + 2);
-                push(message);
-                data = data.subspan(n);
-            }
-        } else
-            push(data);
-    } catch (const Closed&) {
-        // Reading fails for the same reason and reports it.
-        socket.wake();
-    }
+    if (stopping || failure || data.empty()) return;
+    if (tls) {
+        while (!data.empty()) {
+            ERR_clear_error();
+            const int n = SSL_write(tls->ssl, data.data(), int(data.size()));
+            if (n <= 0) return fail("The encrypted connection failed");
+            data = data.subspan(size_t(n));
+        }
+    } else if (sealed) {
+        while (!data.empty()) {
+            const size_t n = std::min<size_t>(data.size(), 8192);
+            Bytes message(2 + n + Eax::tagSize);
+            message[0] = Byte(n >> 8);
+            message[1] = Byte(n);
+            sealed->write.seal({message.data(), 2}, data.first(n), message.data() + 2);
+            push(message);
+            data = data.subspan(n);
+        }
+    } else
+        push(data);
 }
 
 int Link::more() {
@@ -208,6 +211,7 @@ bool Link::catchUp() {
 void Link::pump(int timeout) {
     const bool sending = catchUp();
     if (stopping) throw Closed("Disconnected");
+    if (failure) throw Closed(failure);
     if (pause) pause();
     if (!socket.wait(sending, timeout) && idle) idle();
 }
