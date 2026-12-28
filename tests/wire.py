@@ -434,7 +434,7 @@ def server_key():
     return RSA.generate(1024)
 
 
-def rsa_aes(p, kind, user, together=False):
+def rsa_aes(p, kind, user, together=False, honest=True):
     """Agrees on keys and returns the name and password that the viewer sends."""
     large = kind in (129, 130)
     hashed, size = (hashlib.sha256, 32) if large else (hashlib.sha1, 16)
@@ -456,6 +456,9 @@ def rsa_aes(p, kind, user, together=False):
     p.wire = Sealed(p.wire, hashed(server_random + client_random).digest()[:size],
                     hashed(client_random + server_random).digest()[:size])
     proof, question = hashed(mine + theirs).digest(), bytes([1 if user else 2])
+    if not honest:
+        # Someone on the way showed the viewer another key than the one the server has.
+        proof = hashed(theirs + mine).digest()
     if together:
         # The first encrypted messages arrive with the last plain one.
         p.socket.sendall(secret + p.wire.seal(proof) + p.wire.seal(question))
@@ -463,6 +466,8 @@ def rsa_aes(p, kind, user, together=False):
     if not together:
         p.send(proof)
         p.send(question)
+    if not honest:
+        return None
     login = p.read(p.get("B")), p.read(p.get("B"))
     pin = p.expect("^proof ").split()[1]
     assert pin == base64.b64encode(hashlib.sha256(mine).digest()).decode()
@@ -500,6 +505,27 @@ def rsa_aes_with_name(p):
 
 
 @check(["password=apple pie with cream"])
+def rsa_aes_message_with_more_than_one_rectangle(p):
+    rsa_aes(p, 5, False)
+    p.send("I", 0)
+    p.start()
+    p.update(rectangle(0, 0, 256, 256, SIZE))
+    p.expect("^size")
+    noise = os.urandom(100 * 256 * 4)
+    packed = zlib.compressobj(0)
+    packed = packed.compress(noise) + packed.flush(zlib.Z_SYNC_FLUSH)
+    rows = b"".join(struct.pack("<I", y * 499) * 256 for y in range(156))
+    # The viewer reads the first rectangle straight to its place, and this message goes beyond it.
+    p.send(struct.pack(">BxH", 0, 2) + rectangle(0, 0, 256, 100, 6, struct.pack(">I", len(packed))))
+    time.sleep(0.05)
+    data = packed + rectangle(0, 100, 256, 156, 0, rows)
+    p.socket.sendall(b"".join(p.wire.seal(data[i:i + 60000]) for i in range(0, len(data), 60000)))
+    p.expect("^update")
+    shown = b"".join(noise[i:i + 3][::-1] for i in range(0, len(noise), 4))
+    assert p.picture()[2] == shown + b"".join(rgb(y * 499, 256) for y in range(156))
+
+
+@check(["password=apple pie with cream"])
 def rsa_aes_in_one_piece(p):
     assert rsa_aes(p, 5, False, True) == (b"", b"apple pie with cream")
     p.send("I", 0)
@@ -507,6 +533,13 @@ def rsa_aes_in_one_piece(p):
     p.update(solid(0x654321))
     p.expect("^update")
     assert p.picture()[2] == rgb(0x654321)
+
+
+@check(["user=ann", "password=apple pie with cream"])
+def replaced_rsa_keys_get_no_password(p):
+    rsa_aes(p, 129, True, honest=False)
+    assert p.wire.receive() == b""
+    p.expect("^ended Someone is interfering with this connection$")
 
 
 @check(["user=ann", "password=apple pie with cream"])
@@ -603,6 +636,18 @@ def anonymous_tls_hides_everything(p):
     plain_login(p)
     assert readable(p) == []
     assert not [line for line in p.lines if line.startswith("proof")]  # There is no key to check.
+
+
+@check(["user=ann", "password=apple pie with cream"])
+def broken_tls_gets_no_password(p):
+    vencrypt(p, 262)
+    p.send("B", 1)
+    assert p.read(3)[:2] == b"\x16\x03"  # The viewer starts the handshake.
+    p.send(b"This is not TLS")
+    p.expect(r"^ended The server and this viewer could not agree on encryption \(.+\)$")
+    while p.wire.receive():
+        pass
+    assert b"apple" not in p.raw.traffic
 
 
 @check(["user=ann", "password=apple pie with cream", "protection=2"])
@@ -750,6 +795,31 @@ def asks_for_password(p):
     p.send(challenge)
     p.expect("^ask password$")
     assert p.read(16) == vnc_answer(challenge, b"typed in")
+
+
+@check()
+def too_old(p):
+    p.send(b"RFB 003.002\n")
+    p.expect("^ended This server's protocol version is too old$")
+
+
+@check()
+def unknown_logins(p):
+    p.version()
+    p.send("BBB", 2, 99, 100)
+    p.expect(r"^ended This server only offers logins that are not supported \(types 99, 100\)$")
+
+
+@check()
+def tight_without_login(p):
+    p.version()
+    p.send("BB", 1, 16)
+    assert p.get("B") == 16
+    p.send("II", 0, 0)
+    p.send("I", 0)
+    assert p.get("B") == 1
+    p.send(struct.pack(">HH", W, H) + NATIVE + struct.pack(">I", 4) + b"test" + bytes(8))
+    p.expect("^connected 3.8 | No password | ")
 
 
 @check()
@@ -910,6 +980,13 @@ def refused_connection_ends(p):
     assert p.wire.receive() == b"", "the server still waits"
 
 
+@check()
+def unknown_encoding_ends_the_session(p):
+    p.open()
+    p.update(rectangle(0, 0, 8, 8, 1234))
+    p.expect("^ended The server used an encoding that was not offered$")
+
+
 @check(["stay"])
 def broken_connection_ends(p):
     p.open()
@@ -1004,6 +1081,21 @@ def streaming(p):
 
 
 @check()
+def streaming_that_the_server_ends(p):
+    p.open()
+    p.send("B", 150)
+    assert p.until(150)[0] == 1
+    p.update(solid(1))
+    p.expect("^update")
+    p.send("B", 150)
+    assert p.until(3) == (1, 0, 0, W, H)  # Back to asking for each update.
+    p.update(solid(2))
+    assert p.until(3) == (1, 0, 0, W, H)
+    p.say("stats")
+    p.expect("^stats.* pushed=0 ")
+
+
+@check()
 def fences(p):
     p.open()
     p.send(struct.pack(">B3xIB", 248, 0x80000003, 5) + b"hello")
@@ -1066,13 +1158,13 @@ def resizing(p):
 def pointer_shapes(p):
     p.open()
     p.update(rectangle(1, 2, 9, 3, -239, bytes(9 * 3 * 4) + b"\xff\x80" * 3))
-    p.expect("^cursor 9 3 1 2$")
+    p.expect("^cursor 9 3 1 2 ")
     p.update(rectangle(3, 4, 10, 2, -240, bytes(6) + bytes(8)))
-    p.expect("^cursor 10 2 3 4$")
+    p.expect("^cursor 10 2 3 4 ")
     p.update(rectangle(0, 0, 2, 2, -314, struct.pack(">i", 0) + bytes(16)))
-    p.expect("^cursor 2 2 0 0$")
+    p.expect("^cursor 2 2 0 0 ")
     p.update(rectangle(5, 6, 4, 4, 0x574D5664, b"\0\0" + bytes(128)))
-    p.expect("^cursor 4 4 5 6$")
+    p.expect("^cursor 4 4 5 6 ")
     for w, h in ((0, 0), (0, 5), (5, 0)):  # Without a shape there is no pointer.
         for encoding, data in ((-239, b""), (-240, b""), (-314, struct.pack(">i", 0)), (0x574D5664, b"\0\0"),
                                (0x574D5664, b"\1\0")):
@@ -1080,6 +1172,32 @@ def pointer_shapes(p):
             p.expect(f"^cursor {w} {h} 0 0$")
     p.update(rectangle(11, 12, 0, 0, -232))
     p.expect("^pointer 11 12$")
+
+
+@check()
+def pointer_colors(p):
+    p.open()
+    # Every kind of pointer, with a transparent pixel in the middle.
+    p.update(rectangle(0, 0, 3, 1, -239, struct.pack("<3I", 0x112233, 0x445566, 0x778899) + b"\xa0"))
+    p.expect("^cursor 3 1 0 0 ff112233 00000000 ff778899$")
+    p.update(rectangle(0, 0, 3, 1, -240, bytes.fromhex("aabbcc102030") + b"\x80" + b"\xa0"))
+    p.expect("^cursor 3 1 0 0 ffaabbcc 00000000 ff102030$")
+    # These colors come multiplied by their opacity.
+    p.update(rectangle(0, 0, 3, 1, -314, struct.pack(">i", 0) + bytes.fromhex("102030ff" "00000000" "20408080")))
+    p.expect("^cursor 3 1 0 0 ff102030 00000000 804080ff$")
+    p.update(rectangle(0, 0, 3, 1, 0x574D5664, b"\1\0" + bytes.fromhex("102030ff" "00000000" "20408080")))
+    p.expect("^cursor 3 1 0 0 ff102030 00000000 80204080$")
+    # A color, the screen below, and the screen below inverted, for which black has to do.
+    white = 0xFFFFFF
+    p.update(rectangle(0, 0, 3, 1, 0x574D5664, b"\0\0" + struct.pack("<6I", 0, white, white, 0x102030, 0, white)))
+    p.expect("^cursor 3 1 0 0 ff102030 00000000 ff000000$")
+
+
+@check(["colors=1"])
+def pointer_with_few_colors(p):
+    p.open()
+    p.update(rectangle(0, 0, 3, 1, -239, struct.pack("<3H", 0xF800, 0x07E0, 0x001F) + b"\xe0"))
+    p.expect("^cursor 3 1 0 0 ffff0000 ff00ff00 ff0000ff$")
 
 
 @check()
@@ -1112,6 +1230,52 @@ def keys(p):
     p.open()
     p.say("key 97")
     assert p.until(4) == (1, 97) and p.until(4) == (0, 97)
+
+
+@check()
+def scan_codes_and_locks(p):
+    p.open()
+    p.say("key 97 30")
+    assert p.until(4) == (1, 97)
+    p.update(rectangle(0, 0, 0, 0, -258), rectangle(0, 0, 0, 0, -261, b"\5"), solid(1))
+    p.expect("^update")
+    p.say("stats")
+    p.expect("locks=5")
+    p.say("key 65507 157")
+    assert p.until(255) == (0, 1, 65507, 157)
+    assert p.until(255) == (0, 0, 65507, 157)
+    p.say("key 8364")  # A character without a key of its own still goes by its name.
+    assert p.until(4) == (1, 8364)
+    p.update(rectangle(0, 0, 0, 0, 0x574D5668, struct.pack(">I", 2)), solid(2))
+    p.expect("^update")
+    p.say("stats")
+    p.expect("locks=2")
+
+
+@check()
+def power(p):
+    p.open()
+    p.say("power 3")  # Nobody said yet that this works.
+    p.say("wait 1")
+    p.expect("^waited$")
+    p.send("BBBB", 250, 0, 1, 1)
+    p.expect("^abilities$")
+    p.say("power 4")
+    assert p.until(250) == (1, 4)
+
+
+@check(["quality=1"])
+def quality(p):
+    p.open()
+    tight, zrle, jpeg = 7, 16, range(-32, -22)
+    assert p.offered[:2] == [1, tight] and not set(p.offered) & set(jpeg)
+    p.say(f"quality 4 {zrle}")
+    offered = p.until(2)
+    assert offered[:3] == [1, zrle, tight] and set(offered) & set(jpeg) == {-30}
+    assert p.until(3) == (0, 0, 0, W, H)
+    p.say("quality 1 0")  # Raw stands alone.
+    offered = p.until(2)
+    assert [e for e in offered if 0 <= e < 256] == [1, 0]
 
 
 @check(["viewonly"])

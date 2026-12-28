@@ -210,7 +210,7 @@ static std::uint64_t checksum(const Framebuffer& screen) {
 }
 
 // Sends overlapping rectangles of every kind and compares the result with drawing them one by one.
-static void testOrder(unsigned threads, unsigned seed) {
+static void testOrder(unsigned threads, unsigned seed, const Format& format) {
     constexpr int width = 700, height = 500;
     std::mt19937 random(seed);
     Recording wire;
@@ -238,12 +238,33 @@ static void testOrder(unsigned threads, unsigned seed) {
             n >>= 7;
         } while (n);
     };
-    auto rgb = [](Packet& p, Pixel c) { p.u8(c >> 16).u8(c >> 8).u8(c); };
-    auto bgr = [](Packet& p, Pixel c) { p.u8(c).u8(c >> 8).u8(c >> 16); };
+    const Converter converter(format);
+    const unsigned max[]{format.red, format.green, format.blue};
+    const int shift[]{format.rs, format.gs, format.bs};
+    // A color in the format of the session, how it goes over the line, and what the viewer shows.
+    auto reduce = [&](Pixel c) {
+        unsigned value = 0;
+        for (int n = 0; n < 3; ++n)
+            value |= (c >> (16 - 8 * n) & 255) * (max[n] + 1) >> 8 << shift[n];
+        return value;
+    };
+    auto put = [&](Packet& p, unsigned value) {
+        for (int n = 0; n < std::min(3, format.size()); ++n)
+            p.u8(value >> 8 * n);
+    };
+    auto bgr = [&](Packet& p, Pixel c) { put(p, reduce(c)); };
+    auto rgb = [&](Packet& p, Pixel c) {
+        converter.native() ? void(p.u8(c >> 16).u8(c >> 8).u8(c)) : bgr(p, c);
+    };
+    auto shown = [&](Pixel c) {
+        const unsigned value = reduce(c);
+        const Byte bytes[]{Byte(value), Byte(value >> 8), Byte(value >> 16), 0};
+        return converter.pixel(bytes) & 0xffffff;
+    };
     for (int i = 0; i < 600; ++i) {
         const int w = 1 + int(random() % (i % 5 ? 90 : 400)), h = 1 + int(random() % (i % 5 ? 60 : 300));
         const Rect r{int(random() % unsigned(width - w + 1)), int(random() % unsigned(height - h + 1)), w, h};
-        const int kind = int(random() % 9);
+        const int kind = int(random() % 10);
         const Pixel base = random() & 0xffffff;
         auto color = [&](int x, int y) {
             return (base + Pixel(x / 3 * 0x010203) + Pixel(y / 2 * 0x030100)) & 0xffffff;
@@ -255,9 +276,9 @@ static void testOrder(unsigned threads, unsigned seed) {
             encoding = Raw;
             for (int y = 0; y < h; ++y)
                 for (int x = 0; x < w; ++x) {
-                    *want.at(r.x + x, r.y + y) = color(x, y);
+                    *want.at(r.x + x, r.y + y) = shown(color(x, y));
                     bgr(wire.data, color(x, y));
-                    wire.data.u8(0);
+                    if (converter.native()) wire.data.u8(0);
                 }
             break;
         case 1: {
@@ -274,7 +295,7 @@ static void testOrder(unsigned threads, unsigned seed) {
             if (reset) deflateReset(&tight[stream].z);
             for (int y = 0; y < h; ++y)
                 for (int x = 0; x < w; ++x) {
-                    *want.at(r.x + x, r.y + y) = color(x, y);
+                    *want.at(r.x + x, r.y + y) = shown(color(x, y));
                     rgb(plain, color(x, y));
                 }
             wire.data.u8(stream << 4 | (reset ? 1u << stream : 0));
@@ -290,7 +311,7 @@ static void testOrder(unsigned threads, unsigned seed) {
         case 3:
             wire.data.u8(0x80);
             rgb(wire.data, base);
-            want.fill(r, base);
+            want.fill(r, shown(base));
             break;
         case 4: { // Tight with two colors.
             const unsigned stream = random() % 4;
@@ -306,7 +327,7 @@ static void testOrder(unsigned threads, unsigned seed) {
                 }
             for (int y = 0; y < h; ++y)
                 for (int x = 0; x < w; ++x)
-                    *want.at(r.x + x, r.y + y) = (x + y) % 3 == 0 ? ~base & 0xffffff : base;
+                    *want.at(r.x + x, r.y + y) = shown((x + y) % 3 == 0 ? ~base & 0xffffff : base);
             if (plain.size() < 12)
                 wire.data.bytes(plain);
             else {
@@ -320,17 +341,19 @@ static void testOrder(unsigned threads, unsigned seed) {
             const unsigned stream = random() % 4;
             wire.data.u8((stream | 4) << 4).u8(2);
             for (int y = 0; y < h; ++y)
-                for (int x = 0; x < w; ++x)
-                    for (int shift : {16, 8, 0}) {
+                for (int x = 0; x < w; ++x) {
+                    unsigned value = 0;
+                    for (int n = 0; n < 3; ++n) {
                         auto at = [&](int px, int py) {
-                            return px < 0 || py < 0 ? 0 : int(color(px, py) >> shift & 255);
+                            return px < 0 || py < 0 ? 0 : int(reduce(color(px, py)) >> shift[n] & max[n]);
                         };
-                        const int guess = std::clamp(at(x - 1, y) + at(x, y - 1) - at(x - 1, y - 1), 0, 255);
-                        plain.u8(unsigned(at(x, y) - guess) & 255);
+                        const int guess =
+                            std::clamp(at(x - 1, y) + at(x, y - 1) - at(x - 1, y - 1), 0, int(max[n]));
+                        value |= (unsigned(at(x, y) - guess) & max[n]) << shift[n];
                     }
-            for (int y = 0; y < h; ++y)
-                for (int x = 0; x < w; ++x)
-                    *want.at(r.x + x, r.y + y) = color(x, y);
+                    converter.native() ? rgb(plain, value) : put(plain, value);
+                    *want.at(r.x + x, r.y + y) = shown(color(x, y));
+                }
             if (plain.size() < 12)
                 wire.data.bytes(plain);
             else {
@@ -357,13 +380,38 @@ static void testOrder(unsigned threads, unsigned seed) {
             tj3Free(packed);
             break;
         }
+        case 9: { // Tight with up to 256 colors.
+            const unsigned stream = random() % 4, colors = 3 + random() % 254;
+            std::vector<Pixel> palette;
+            wire.data.u8((stream | 4) << 4).u8(1).u8(colors - 1);
+            for (unsigned n = 0; n < colors; ++n) {
+                palette.push_back(random() & 0xffffff);
+                rgb(wire.data, palette.back());
+            }
+            for (int y = 0; y < h; ++y)
+                for (int x = 0; x < w; ++x) {
+                    const unsigned index = unsigned(x * 5 + y * 11) % colors;
+                    plain.u8(index);
+                    *want.at(r.x + x, r.y + y) = shown(palette[index]);
+                }
+            if (plain.size() < 12)
+                wire.data.bytes(plain);
+            else {
+                const Bytes packed = tight[stream].pack(plain);
+                length(packed.size());
+                wire.data.bytes(packed);
+            }
+            break;
+        }
         case 7: // ZRLE with every type of tile.
             encoding = ZRLE;
             for (int ty = 0; ty < h; ty += 64)
                 for (int tx = 0; tx < w; tx += 64) {
                     const int tw = std::min(64, w - tx), th = std::min(64, h - ty);
                     const int type = int(random() % 5);
-                    auto put = [&](int x, int y, Pixel c) { *want.at(r.x + tx + x, r.y + ty + y) = c; };
+                    auto draw = [&](int x, int y, Pixel c) {
+                        *want.at(r.x + tx + x, r.y + ty + y) = shown(c);
+                    };
                     const int colors = type == 2 ? 2 + int(random() % 15) : 2 + int(random() % 120);
                     std::vector<Pixel> palette;
                     for (int n = 0; n < colors; ++n)
@@ -372,7 +420,7 @@ static void testOrder(unsigned threads, unsigned seed) {
                         plain.u8(0);
                         for (int y = 0; y < th; ++y)
                             for (int x = 0; x < tw; ++x) {
-                                put(x, y, color(x, y));
+                                draw(x, y, color(x, y));
                                 bgr(plain, color(x, y));
                             }
                     } else if (type == 1) {
@@ -380,7 +428,7 @@ static void testOrder(unsigned threads, unsigned seed) {
                         bgr(plain, base);
                         for (int y = 0; y < th; ++y)
                             for (int x = 0; x < tw; ++x)
-                                put(x, y, base);
+                                draw(x, y, base);
                     } else if (type == 2) {
                         plain.u8(unsigned(colors));
                         for (Pixel c : palette)
@@ -391,7 +439,7 @@ static void testOrder(unsigned threads, unsigned seed) {
                             int used = 0;
                             for (int x = 0; x < tw; ++x) {
                                 const unsigned index = unsigned(x * 7 + y * 3) % unsigned(colors);
-                                put(x, y, palette[index]);
+                                draw(x, y, palette[index]);
                                 value = value << bits | index;
                                 if ((used += bits) == 8) {
                                     plain.u8(value);
@@ -421,7 +469,7 @@ static void testOrder(unsigned threads, unsigned seed) {
                                 plain.u8(unsigned(left));
                             }
                             for (int n = 0; n < run; ++n, ++at)
-                                put(at % tw, at / tw, palette[index]);
+                                draw(at % tw, at / tw, palette[index]);
                         }
                     }
                 }
@@ -434,9 +482,9 @@ static void testOrder(unsigned threads, unsigned seed) {
             encoding = Zlib;
             for (int y = 0; y < h; ++y)
                 for (int x = 0; x < w; ++x) {
-                    *want.at(r.x + x, r.y + y) = color(x, y);
+                    *want.at(r.x + x, r.y + y) = shown(color(x, y));
                     bgr(plain, color(x, y));
-                    plain.u8(0);
+                    if (converter.native()) plain.u8(0);
                 }
             {
                 const Bytes packed = zlib.pack(plain);
@@ -452,6 +500,7 @@ static void testOrder(unsigned threads, unsigned seed) {
     tj3Destroy(unjpeg);
     Reader reader(wire);
     Decoder decoder(reader, got, threads);
+    decoder.format(format);
     size_t next = 0;
     int wrong = 0;
     for (const Update& update : updates) {
@@ -560,6 +609,33 @@ static void testKeysyms() {
           keysym(0x110000) == 0);
 }
 
+static void testConnecting() {
+    const std::atomic<bool> stop{};
+    const auto failure = [&](const Address& to) -> std::string {
+        try {
+            Socket::connect(to, stop);
+        } catch (const Closed& e) {
+            return e.what();
+        }
+        return "";
+    };
+    const int port = freePort();
+    CHECK(failure({"127.0.0.1", port}) == "Nothing answers at 127.0.0.1 port " + std::to_string(port) +
+                                              ". Check that the VNC server is running");
+    Listener listener(port);
+    CHECK(!listener.accept(1));
+    CHECK(failure({"127.0.0.1", port}).empty());
+    const auto caller = listener.accept(5000);
+    CHECK(caller && caller->peer() == "127.0.0.1");
+    std::string taken;
+    try {
+        Listener second(port);
+    } catch (const Closed& e) {
+        taken = e.what();
+    }
+    CHECK(taken.rfind("Another program uses port " + std::to_string(port), 0) == 0);
+}
+
 // A server that stops reading. Writing never waits, and reading says so in the end.
 static void testStalledServer() {
     const int port = freePort();
@@ -596,12 +672,14 @@ int main(int count, char** arguments) {
     testDamage();
     testPace();
     for (unsigned round = 0; round < rounds; ++round)
-        for (unsigned threads : {0u, 1u, 4u, 8u})
-            testOrder(threads, threads + 11 + round * 100);
+        for (const Format& format : {Format::native(), Format::high(), Format::low()})
+            for (unsigned threads : {0u, 1u, 4u, 8u})
+                testOrder(threads, threads + 11 + round * 100, format);
     testDamagedData();
     testAddress();
     testCrypto();
     testKeysyms();
+    testConnecting();
     testStalledServer();
     std::cout << (failures ? "Failed" : "All unit tests passed") << std::endl;
     return failures != 0;

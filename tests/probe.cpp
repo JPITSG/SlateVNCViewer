@@ -1,9 +1,10 @@
 // A viewer without a window for the tests. It prints what happens and follows commands
-// from standard input: "save FILE", "key SYM", "move X Y BUTTONS", "copy TEXT", "resize W H",
-// "wait MS", "stats", "hide", "show", "refresh", "repaint", "quality N ENCODING" and "quit".
+// from standard input: "save FILE", "key SYM SCANCODE", "move X Y BUTTONS", "copy TEXT", "resize W H",
+// "wait MS", "stats", "hide", "show", "refresh", "repaint", "quality N ENCODING", "power N" and "quit".
 #include "client.hpp"
 #include <cstdlib>
 #include <fstream>
+#include <iomanip>
 #include <iostream>
 #include <map>
 #include <sstream>
@@ -85,8 +86,11 @@ struct Probe final : Viewer {
                 std::copy_n(f.at(r.x, y), r.w, copy.at(r.x, y));
     }
     void cursor(const CursorShape& c) override {
-        say("cursor " + std::to_string(c.w) + " " + std::to_string(c.h) + " " + std::to_string(c.x) + " " +
-            std::to_string(c.y));
+        std::ostringstream out;
+        out << "cursor " << c.w << " " << c.h << " " << c.x << " " << c.y << std::hex << std::setfill('0');
+        for (size_t i = 0; i < std::min<size_t>(4, c.pixels.size()); ++i)
+            out << " " << std::setw(8) << (c.pixels[i] >> 24 ? c.pixels[i] : 0);
+        say(out.str());
     }
     void pointerMoved(int x, int y) override {
         say("pointer " + std::to_string(x) + " " + std::to_string(y));
@@ -175,10 +179,10 @@ int main(int argc, char** argv) {
             probe.save(file);
         }
         if (command == "key") {
-            std::uint32_t sym = 0;
-            words >> sym;
-            client.key(true, sym, 0);
-            client.key(false, sym, 0);
+            std::uint32_t sym = 0, scan = 0;
+            words >> sym >> scan;
+            client.key(true, sym, scan);
+            client.key(false, sym, scan);
         }
         if (command == "move") {
             int x = 0, y = 0;
@@ -207,13 +211,18 @@ int main(int argc, char** argv) {
             words >> q >> e;
             client.prefer(Quality(q), e);
         }
+        if (command == "power") {
+            int action = 0;
+            words >> action;
+            client.power(Client::Power(action));
+        }
         if (command == "stats") {
             const auto t = client.statistics();
             std::ostringstream out;
             out << "stats updates=" << t.updates << " rectangles=" << t.rectangles
                 << " received=" << t.received << " latency=" << t.latency << " decode=" << t.decode
                 << " encoding=" << encodingName(t.encoding) << " pushed=" << t.pushed
-                << " bandwidth=" << t.bandwidth;
+                << " bandwidth=" << t.bandwidth << " locks=" << client.serverLocks();
             probe.say(out.str());
         }
     }
