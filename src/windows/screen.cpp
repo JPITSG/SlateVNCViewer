@@ -267,17 +267,11 @@ struct Surface::Gpu {
 
 struct Surface::Gdi {
     struct Bitmap {
-        HDC dc = CreateCompatibleDC(nullptr);
         HBITMAP handle{};
-        HGDIOBJ before{};
         Pixel* pixels{};
         int w = 0, h = 0;
         ~Bitmap() {
-            if (handle) {
-                SelectObject(dc, before);
-                DeleteObject(handle);
-            }
-            DeleteDC(dc);
+            if (handle) DeleteObject(handle);
         }
         bool resize(int nw, int nh) {
             if (nw == w && nh == h) return handle != nullptr;
@@ -290,16 +284,24 @@ struct Surface::Gdi {
                 for (int y = 0; y < std::min(h, nh); ++y)
                     std::memcpy(static_cast<Pixel*>(memory) + size_t(y) * size_t(nw),
                                 pixels + size_t(y) * size_t(w), size_t(std::min(w, nw)) * 4);
-            auto old = SelectObject(dc, next);
-            if (handle)
-                DeleteObject(handle);
-            else
-                before = old;
+            if (handle) DeleteObject(handle);
             handle = next;
             pixels = static_cast<Pixel*>(memory);
             w = nw;
             h = nh;
             return true;
+        }
+    };
+    // Windows ends a device context together with the thread that made it. So nobody keeps one,
+    // and every drawing makes its own, which takes microseconds.
+    struct Canvas {
+        HDC dc = CreateCompatibleDC(nullptr);
+        HGDIOBJ before;
+        explicit Canvas(const Bitmap& b) : before(SelectObject(dc, b.handle)) {}
+        Canvas(const Canvas&) = delete;
+        ~Canvas() {
+            SelectObject(dc, before);
+            DeleteDC(dc);
         }
     };
     Bitmap image, back;
@@ -311,7 +313,7 @@ struct Surface::Gdi {
                 std::memcpy(image.pixels + size_t(y) * size_t(image.w) + r.x, f.at(r.x, y), size_t(r.w) * 4);
     }
     // Draws a part of the window.
-    void part(HDC dc, const Layout& l, const Rect& area) {
+    void part(HDC dc, const Canvas& source, const Layout& l, const Rect& area) {
         const Rect seen = intersect(area, l.target);
         if (seen != area) {
             const RECT r{area.x, area.y, area.right(), area.bottom()};
@@ -320,7 +322,7 @@ struct Surface::Gdi {
         }
         if (seen.empty() || !image.handle) return;
         if (l.target.w == image.w && l.target.h == image.h) {
-            BitBlt(dc, seen.x, seen.y, seen.w, seen.h, image.dc, seen.x - l.target.x, seen.y - l.target.y,
+            BitBlt(dc, seen.x, seen.y, seen.w, seen.h, source.dc, seen.x - l.target.x, seen.y - l.target.y,
                    SRCCOPY);
             return;
         }
@@ -336,7 +338,7 @@ struct Surface::Gdi {
                   y1 = std::min(image.h, int((seen.bottom() - l.target.y) * sy) + 3);
         const int left = l.target.x + int(x0 / sx + 0.5), top = l.target.y + int(y0 / sy + 0.5),
                   right = l.target.x + int(x1 / sx + 0.5), bottom = l.target.y + int(y1 / sy + 0.5);
-        StretchBlt(dc, left, top, right - left, bottom - top, image.dc, x0, y0, x1 - x0, y1 - y0, SRCCOPY);
+        StretchBlt(dc, left, top, right - left, bottom - top, source.dc, x0, y0, x1 - x0, y1 - y0, SRCCOPY);
         RestoreDC(dc, saved);
     }
     void arrow(HDC dc, const Layout& l, const Pointer& p) {
@@ -348,9 +350,10 @@ struct Surface::Gdi {
             const auto part = [&](int shift) { return ((c >> shift & 255) * a + 127) / 255 << shift; };
             mix.pixels[i] = a << 24 | part(16) | part(8) | part(0);
         }
+        const Canvas source(mix);
         const double sx = double(l.target.w) / image.w, sy = double(l.target.h) / image.h;
         AlphaBlend(dc, l.target.x + int((p.x - s.x) * sx), l.target.y + int((p.y - s.y) * sy),
-                   std::max(1, int(s.w * sx)), std::max(1, int(s.h * sy)), mix.dc, 0, 0, s.w, s.h,
+                   std::max(1, int(s.w * sx)), std::max(1, int(s.h * sy)), source.dc, 0, 0, s.w, s.h,
                    {AC_SRC_OVER, 0, 255, AC_SRC_ALPHA});
     }
     void draw(HWND window, const Layout& l, const Pointer& p, std::span<const Rect> changed, bool all) {
@@ -368,16 +371,19 @@ struct Surface::Gdi {
                                                   l.target.y + int(r.bottom() * sy) + 2 - y}));
             }
         const bool direct = !p.shape && l.target.w == image.w && l.target.h == image.h;
+        const Canvas source(image);
         if (direct || !back.resize(l.w, l.h))
             for (auto& r : parts)
-                part(front, l, r);
-        else
+                part(front, source, l, r);
+        else {
+            const Canvas buffer(back);
             for (auto& r : parts) {
                 if (r.empty()) continue;
-                part(back.dc, l, r);
-                if (p.shape && image.handle) arrow(back.dc, l, p);
-                BitBlt(front, r.x, r.y, r.w, r.h, back.dc, r.x, r.y, SRCCOPY);
+                part(buffer.dc, source, l, r);
+                if (p.shape && image.handle) arrow(buffer.dc, l, p);
+                BitBlt(front, r.x, r.y, r.w, r.h, buffer.dc, r.x, r.y, SRCCOPY);
             }
+        }
         GdiFlush();
         ReleaseDC(window, front);
     }

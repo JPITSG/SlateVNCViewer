@@ -53,7 +53,7 @@ Every version so far ran under Wine 64-bit on a virtual display, at 100 % and 20
 - View only with the pointer of the server, pointer shapes, minimizing, power control, what a server refuses, and servers that connect to the viewer
 - Closing a session at any moment, also while a server keeps the viewer as busy as it can, and another start while the app closes or does not answer
 - An SSH gateway with a stand-in for `ssh.exe` that asks for the host key and a password, and the user names that reach it
-- Direct3D and GDI drawing, and changing between them in a session after a simulated failure of the graphics card. At 100 % and lossless quality, the window matched the remote screen in every pixel with both
+- Direct3D and GDI drawing, and changing between them in a session after a simulated failure of the graphics card. At 100 % and lossless quality, the window matched the remote screen in every pixel with both, also in a test build that applies a rule of Windows which Wine does not have: a device context ends with the thread that made it
 
 Another test, which is not part of the repository, clicks, types and drags at random in the main window and in sessions. It runs in a copy of its own, without the user's files and without a network, against small servers that change their screens, refuse or stay silent. It looks for crashes and for windows that no longer answer. The main window of 1.0.52 crashed after 325 actions, which is fixed since 1.0.53. The 58,000 actions with 1.0.61 had no findings.
 
@@ -99,7 +99,9 @@ Under Wine on loopback, a pressed key reached the server after 0.5 ms. While the
 No real Windows PC was available so far. These are the main things to look at first:
 
 - Delay and tearing on real displays, with high refresh rates, variable refresh rates and several graphics cards
+- Virtual machines, Remote Desktop sessions and other PCs without a usable graphics card, where GDI draws
 - Full screen across several monitors with different scaling
+- A taskbar that hides itself, next to a maximized window
 - The low-level keyboard hook, layouts with AltGr and dead keys
 - The real OpenSSH client and Windows Firewall questions in Listen mode
 - Current Mac, UltraVNC and RealVNC servers
