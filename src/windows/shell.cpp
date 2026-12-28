@@ -140,7 +140,10 @@ bool Shell::create(const Frame& f) {
     cls.hCursor = LoadCursorW(nullptr, IDC_ARROW);
     cls.lpszClassName = f.name;
     cls.hIcon = LoadIconW(module(), MAKEINTRESOURCEW(101));
-    if (f.style & WS_POPUP && !(f.style & WS_THICKFRAME)) cls.style = CS_DROPSHADOW;
+    if (f.style & WS_THICKFRAME)
+        cls.style = CS_DBLCLKS; // Without it, Windows reports no double clicks.
+    else if (f.style & WS_POPUP)
+        cls.style = CS_DROPSHADOW;
     if (!RegisterClassW(&cls) && GetLastError() != ERROR_CLASS_ALREADY_EXISTS) return false;
     const RECT& r = f.place;
     if (!CreateWindowExW(f.extended, f.name, f.title.c_str(), f.style, r.left, r.top, r.right - r.left,
@@ -519,6 +522,7 @@ LRESULT Shell::handle(UINT msg, WPARAM wp, LPARAM lp) {
         if (!activates()) return MA_NOACTIVATE;
         break;
     case WM_LBUTTONDOWN:
+    case WM_LBUTTONDBLCLK: // Two quick clicks on a button are still two.
         hideTip();
         if (activates()) SetFocus(hwnd);
         focus = 0;
@@ -696,6 +700,7 @@ class Menu final : public Shell {
             if (msg.message == WM_KEYUP || msg.message == WM_SYSKEYUP || msg.message == WM_CHAR) continue;
             const bool click = msg.message == WM_LBUTTONDOWN || msg.message == WM_RBUTTONDOWN ||
                                msg.message == WM_MBUTTONDOWN || msg.message == WM_LBUTTONDBLCLK ||
+                               msg.message == WM_RBUTTONDBLCLK || msg.message == WM_MBUTTONDBLCLK ||
                                msg.message == WM_NCLBUTTONDOWN || msg.message == WM_NCRBUTTONDOWN;
             if (click && msg.hwnd != hwnd) {
                 open = false;
