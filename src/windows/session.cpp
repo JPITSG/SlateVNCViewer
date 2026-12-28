@@ -111,7 +111,7 @@ bool vague(std::string why) {
 }
 
 class SessionWindow final : public Shell, Viewer {
-    enum class State { Connecting, SignIn, Trust, Live, Waiting, Failed };
+    enum class State { Connecting, SignIn, Trust, Exposed, Live, Waiting, Failed };
     enum {
         Refuse = FirstId,
         Accept,
@@ -214,7 +214,7 @@ class SessionWindow final : public Shell, Viewer {
     State question{};
     Credentials login;
     Proof proof;
-    bool needUser{}, needPassword{}, keyChanged{}, prompting{}, slow{}; // Slow to answer.
+    bool needUser{}, needPassword{}, keyChanged{}, hidden{}, prompting{}, slow{}; // Slow to answer.
     Session about;
     std::string remoteName, copiedText;
     std::shared_ptr<const CursorShape> shape;
@@ -317,6 +317,7 @@ class SessionWindow final : public Shell, Viewer {
         if (known == p.pin) return true;
         if (certified(p.chain, address.host)) {
             note(L"Windows verified the certificate of the server");
+            trustKey(server, p.pin); // So a later connection without it stands out.
             return true;
         }
         std::unique_lock lock(talk);
@@ -326,6 +327,15 @@ class SessionWindow final : public Shell, Viewer {
         if (!trustKey(server, p.pin)) note(L"Windows could not remember the key of this server");
         note(L"Trusted the server key pin-sha256 " + widen(p.pin));
         return true;
+    }
+    // A server that hid the session or showed its key before should do so again.
+    bool enough(bool encrypted, bool proven) override {
+        if (profile.protection == Protection::Off) return true;
+        const bool known = !trustedKey(place()).empty();
+        if ((proven || !known) && (encrypted || profile.encrypted <= 0)) return true;
+        std::unique_lock lock(talk);
+        hidden = encrypted;
+        return askUser(State::Exposed, lock);
     }
     // Waits for the user.
     bool askUser(State kind, std::unique_lock<Mutex>& lock) {
@@ -481,7 +491,7 @@ class SessionWindow final : public Shell, Viewer {
     void change(State next) {
         state = next;
         focus = 0;
-        if (state == State::SignIn || state == State::Trust) {
+        if (state == State::SignIn || state == State::Trust || state == State::Exposed) {
             FLASHWINFO flash{sizeof(flash), hwnd, FLASHW_TRAY | FLASHW_TIMERNOFG, 3, 0};
             if (GetForegroundWindow() != hwnd) FlashWindowEx(&flash);
         }
@@ -535,6 +545,13 @@ class SessionWindow final : public Shell, Viewer {
                 connect();
             break;
         }
+        case State::Exposed:
+            // From here on, this is a server that the viewer knows nothing about.
+            if (!trustedKey(place()).empty()) trustKey(place(), "");
+            profile.encrypted = 0;
+            note(hidden ? L"Connecting without the key of the server" : L"Connecting without encryption");
+            reply(true);
+            break;
         case State::Trust:
             reply(true);
             break;
@@ -883,6 +900,17 @@ class SessionWindow final : public Shell, Viewer {
                              L"server lists it in Activity.";
             yes = keyChanged ? L"Trust the new key" : L"Trust and connect";
             break;
+        case State::Exposed:
+            icon = Warning;
+            tone = Tone::Danger;
+            title = hidden ? L"The server no longer shows its key" : L"The connection is not encrypted";
+            text = hidden ? name + L" proved who it is before. Without its key, someone else could answer in "
+                                   L"its place. Connect only if you know why this has changed."
+                          : name + L" encrypted its connections before. Someone on the way may have turned "
+                                   L"that off to see your password, keys and screen. Connect only if you "
+                                   L"know why this has changed.";
+            yes = L"Connect anyway";
+            break;
         case State::Waiting: {
             icon = Unplug;
             tone = Tone::Caution;
@@ -957,7 +985,7 @@ class SessionWindow final : public Shell, Viewer {
                 button(g, {.id = Accept,
                            .area = {right - b, y, b, 34},
                            .text = yes,
-                           .look = state == State::Trust && keyChanged ? Look::Danger : Look::Primary});
+                           .look = risky() ? Look::Danger : Look::Primary});
                 right -= b + 10;
             }
             const int b = g.width(no, Medium) + 36;
@@ -1027,8 +1055,10 @@ class SessionWindow final : public Shell, Viewer {
 
     // --- Commands ---
     void action(int id) override { command(id, *this); }
+    // Whether going on may be a mistake, so it takes more than the Return key.
+    bool risky() const { return state == State::Exposed || (state == State::Trust && keyChanged); }
     void enter() override {
-        if (state != State::Live && state != State::Connecting) accept();
+        if (state != State::Live && state != State::Connecting && !risky()) accept();
     }
     void escape() override {
         if (state != State::Live) close();

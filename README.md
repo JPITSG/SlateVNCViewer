@@ -49,7 +49,7 @@ If the connection is lost, the viewer connects again by itself. Every session ha
 
 ## Encryption and trust
 
-**Automatic** picks the best protection that the server offers: TLS through VeNCrypt or RSA-AES. The first time, you confirm the server's key. The viewer remembers it and warns you if it ever changes. Certificates that Windows already trusts for that host name need no question.
+**Automatic** picks the best protection that the server offers: TLS through VeNCrypt or RSA-AES. The first time, you confirm the server's key. The viewer remembers it and warns you if it ever changes, or if the server suddenly stops encrypting. Certificates that Windows already trusts for that host name need no question.
 
 Fill in **SSH gateway** as `user@host` or `user@host:port` to reach a server through SSH. This uses the OpenSSH client of Windows with your keys and configuration, and asks for passwords in its own window. The gateway opens the connection, so `localhost` in **Address** means the gateway itself.
 

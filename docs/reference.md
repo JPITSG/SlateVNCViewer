@@ -32,11 +32,12 @@ To remove everything, delete `SlateVNCViewer.exe` and that registry key.
 
 The viewer prefers types in which the server proves who it is. The order is X.509 with TLS 1.2 or 1.3, then anonymous TLS, then RSA-AES. **RA2ne** encrypts the login but not the session, so the viewer counts it as not encrypted.
 
-- **Trust.** The viewer remembers the SHA-256 value of the server's public key after you confirm it. If a server shows another key later, a warning appears and no password is sent until you decide. A certificate that Windows trusts for the host name is accepted without a question.
+- **Trust.** The viewer remembers the SHA-256 value of the server's public key after you confirm it. If a server shows another key later, a warning appears and no password is sent until you decide. A certificate that Windows trusts for the host name is accepted and remembered without a question.
+- **Known servers.** A warning also appears before anything is sent if a server encrypted its last connection and now does not, or if it showed its key before and now does not. If you connect anyway, the viewer forgets the key and treats the server as a new one.
 - **Anonymous TLS** hides the traffic from listeners. It cannot prove who the server is, because there is no key to check.
 - **Classic VNC passwords** use at most eight characters. This is a limit of the protocol. Mac and UltraVNC logins encrypt the password with short keys that the protocol sets. Use them inside a VPN or an SSH tunnel.
 
-Automatic cannot protect against someone who changes the traffic and hides that the server offers encryption. Choose **Required** for servers that support it.
+On the first connection, **Automatic** cannot tell whether someone on the way hides that the server offers encryption. Choose **Required** if you know that it does. With **Off**, there are no warnings about missing encryption.
 
 ### SSH gateway
 

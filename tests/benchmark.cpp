@@ -22,6 +22,7 @@ struct Bench final : Viewer {
         return true;
     }
     bool trust(const Proof&) override { return true; }
+    bool enough(bool, bool) override { return true; }
     void log(const std::string&) override {}
     void connected(const Session&, const std::string&) override {}
     void renamed(const std::string&) override {}

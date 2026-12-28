@@ -330,7 +330,7 @@ void Manager::encryptionMenu() {
     const int chosen = menu(hwnd, screenArea(EncryptionButton), true, items);
     if (chosen == 4) {
         trustKey(key, "");
-        message(L"The next connection asks whether to trust the server.");
+        message(L"The viewer no longer knows the key of this server.");
     } else if (chosen) {
         draft.protection = Protection(chosen - 1);
         edited(EncryptionButton);

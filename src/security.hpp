@@ -19,6 +19,9 @@ class Guard {
     virtual bool credentials(Credentials&, bool user, bool password) = 0;
     // Whether this server is the one the user expects.
     virtual bool trust(const Proof&) = 0;
+    // Whether this much protection is enough: whether others can read the session, and
+    // whether the server proved who it is. Comes once, before anything secret leaves.
+    virtual bool enough(bool encrypted, bool proven) = 0;
     virtual void log(const std::string&) = 0;
 };
 

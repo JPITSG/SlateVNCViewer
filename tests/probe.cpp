@@ -30,6 +30,10 @@ struct Probe final : Viewer {
         say("proof " + p.pin + " " + std::to_string(p.chain.size()) + " " + p.subject);
         return trusting;
     }
+    bool enough(bool encrypted, bool proven) override {
+        say(std::string("way ") + (encrypted ? "encrypted" : "open") + (proven ? " proven" : ""));
+        return trusting;
+    }
     void log(const std::string& s) override { say("log " + s); }
     void connected(const Session& s, const std::string& name) override {
         say("connected 3." + std::to_string(s.minor) + " | " + s.method + " | " + s.cipher + " | " + name);

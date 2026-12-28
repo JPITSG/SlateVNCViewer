@@ -561,6 +561,7 @@ def readable(p):
 @check(["user=ann", "password=apple pie"])
 def nothing_is_hidden_without_encryption(p):
     vencrypt(p, 256)
+    p.expect("^way open$")
     plain_login(p)
     assert readable(p) == ["password", "picture", "key", "text", "other text"]
 
@@ -569,6 +570,7 @@ def tls_with_certificate(p, version, name):
     vencrypt(p, 262, tls(version))
     # The viewer shows the key before it sends anything else.
     assert p.expect("^proof ") == f"proof {certificate()[1]} 1 wire.test"
+    p.expect("^way encrypted proven$")
     plain_login(p)
     assert readable(p) == []
     assert f" | {name} · " in next(line for line in p.lines if line.startswith("connected"))
@@ -587,6 +589,7 @@ def tls_1_2_hides_everything(p):
 @check(["user=ann", "password=apple pie"])
 def anonymous_tls_hides_everything(p):
     vencrypt(p, 259, anonymous_tls())
+    p.expect("^way encrypted$")
     plain_login(p)
     assert readable(p) == []
     assert not [line for line in p.lines if line.startswith("proof")]  # There is no key to check.
@@ -610,6 +613,7 @@ def older_anonymous_tls_hides_everything(p):
 @check(["user=ann", "password=apple pie"])
 def rsa_aes_hides_everything(p):
     assert rsa_aes(p, 129, True) == (b"ann", b"apple pie")
+    p.expect("^way encrypted proven$")
     assert readable(p) == []
 
 
@@ -617,6 +621,7 @@ def rsa_aes_hides_everything(p):
 def rsa_aes_can_hide_the_login_alone(p):
     plain = p.wire
     rsa_aes(p, 130, False)
+    p.expect("^way open proven$")
     p.pending, p.wire = p.wire.data, plain
     assert readable(p) == ["picture", "key", "text", "other text"]
     assert " | RSA-AES |  | " in next(line for line in p.lines if line.startswith("connected"))
@@ -638,6 +643,24 @@ def refused_rsa_key_gets_no_password(p):
     key = server_key()
     p.send(struct.pack(">I", 1024) + key.n.to_bytes(128, "big") + key.e.to_bytes(128, "big"))
     p.expect("^proof ")
+    assert p.wire.receive() == b""
+    p.expect("^ended Cancelled$")
+
+
+@check(["password=apple pie", "distrust"])
+def refused_open_connection_gets_no_password(p):
+    p.version()
+    p.send(struct.pack("BBB", 2, 2, 16) + bytes(16))
+    assert p.get("B") == 2
+    p.expect("^way open$")
+    assert p.wire.receive() == b""
+    p.expect("^ended Cancelled$")
+
+
+@check(["user=ann", "password=apple pie", "distrust"])
+def refused_anonymous_tls_gets_no_password(p):
+    vencrypt(p, 259, anonymous_tls())
+    p.expect("^way encrypted$")
     assert p.wire.receive() == b""
     p.expect("^ended Cancelled$")
 

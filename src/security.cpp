@@ -75,10 +75,13 @@ class Negotiation {
         const bool missing = (user && login.user.empty()) || (password && login.password.empty());
         if (missing && !guard.credentials(login, user, password)) throw Closed("Cancelled");
     }
-    void verify() {
-        const Proof proof = link.proof();
+    void verify(const Proof& proof) {
+        if (proof.pin.empty()) throw Violation("The server did not show its key");
         if (!guard.trust(proof)) throw Closed("Cancelled");
         session.verified = true;
+    }
+    void settle(bool encrypted) {
+        if (!guard.enough(encrypted, session.verified)) throw Closed("Cancelled");
     }
 
     void version() {
@@ -201,8 +204,9 @@ class Negotiation {
         const Packet serverBits = field(bits);
         Proof proof;
         proof.pin = base64(sha256({serverBits, modulus, exponent}));
-        if (!guard.trust(proof)) throw Closed("Cancelled");
-        session.verified = true;
+        verify(proof);
+        const bool loginOnly = type == Ra2Open || type == Ra2LargeOpen;
+        settle(!loginOnly);
 
         const RsaKey mine(2048);
         const Bytes myModulus = mine.modulus(), myExponent = mine.exponent();
@@ -235,7 +239,7 @@ class Negotiation {
         answer.u8(unsigned(user.size())).text(user).u8(unsigned(pass.size())).text(pass);
         send(answer);
         wipe(answer.data(), answer.size());
-        if (type == Ra2Open || type == Ra2LargeOpen)
+        if (loginOnly)
             link.stopSealed();
         else
             session.cipher = large ? "RSA-AES 256" : "RSA-AES 128";
@@ -276,7 +280,7 @@ class Negotiation {
         if (in.buffered()) throw Violation("The server sent something before the encryption started");
         link.startTls(anonymous, host);
         session.cipher = link.cipher();
-        if (!anonymous) verify();
+        if (!anonymous) verify(link.proof());
     }
     void vencrypt() {
         const Byte *p = in.take(2), major = p[0], minor = p[1];
@@ -299,6 +303,19 @@ class Negotiation {
     void signIn(std::uint32_t type) {
         session.method = name(type);
         switch (type) {
+        case VeNCrypt:
+            return vencrypt();
+        case TlsAuth:
+            encrypted(true);
+            return signIn(agree(true));
+        case Ra2:
+        case Ra2Open:
+        case Ra2Large:
+        case Ra2LargeOpen:
+            return rsaLogin(type);
+        }
+        settle(!session.cipher.empty());
+        switch (type) {
         case Open:
         case TlsOpen:
         case X509Open:
@@ -316,19 +333,8 @@ class Negotiation {
             return appleLogin();
         case MsLogon2:
             return windowsLogin();
-        case Ra2:
-        case Ra2Open:
-        case Ra2Large:
-        case Ra2LargeOpen:
-            return rsaLogin(type);
         case TightAuth:
             return tightLogin();
-        case VeNCrypt:
-            return vencrypt();
-        case TlsAuth: {
-            encrypted(true);
-            return signIn(agree(true));
-        }
         }
     }
 
