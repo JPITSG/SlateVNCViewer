@@ -266,11 +266,19 @@ def x11vnc():
                 "-nocursor", "-noxdamage"])
     encodings("x11vnc", s, ["password=secret12"], ["Tight", "ZRLE", "Zlib", "Hextile", "Raw"])
     s.close()
-    s = Server(86, ["Xvfb", ":86", "-screen", "0", SIZE + "x24"], 5986, libraries,
-               [server, "-display", ":86", "-rfbport", "5986", "-passwd", "secret12", "-forever", "-shared",
-                "-nocursor", "-noxdamage", "-ssl", "TMP", "-vencrypt", "force", "-anontls", "force"])
-    check("x11vnc anonymous TLS", s, ["password=secret12", "quality=1"], "TLSv1")
-    s.close()
+    # Without this, the server's own library refuses encryption without a certificate.
+    settings = WORK / "openssl.cnf"
+    settings.write_text("openssl_conf = a\n[a]\nssl_conf = b\n[b]\nsystem_default = c\n[c]\n"
+                        "CipherString = DEFAULT@SECLEVEL=0\n")
+    libraries["OPENSSL_CONF"] = str(settings)
+    for label, expect, options in [("X509Vnc", "TLSv1", ["-vencrypt", "force", "-anontls", "never"]),
+                                   ("TLSVnc", "ADH", ["-vencrypt", "nox509:force", "-anontls", "never"]),
+                                   ("older TLS", "ADH", ["-vencrypt", "never", "-anontls", "force"])]:
+        s = Server(86, ["Xvfb", ":86", "-screen", "0", SIZE + "x24"], 5986, libraries,
+                   [server, "-display", ":86", "-rfbport", "5986", "-passwd", "secret12", "-forever", "-shared",
+                    "-nocursor", "-noxdamage", "-ssl", "TMP", *options])
+        check(f"x11vnc {label}", s, ["password=secret12", "quality=1"], expect)
+        s.close()
 
 
 from PIL import Image  # noqa: E402

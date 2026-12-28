@@ -10,6 +10,7 @@ import os
 import random
 import re
 import socket
+import ssl
 import struct
 import subprocess as sp
 import sys
@@ -20,7 +21,9 @@ import zlib
 from concurrent.futures import ThreadPoolExecutor
 
 from Crypto.Cipher import AES, DES, PKCS1_v1_5
-from Crypto.PublicKey import RSA
+from Crypto.Hash import SHA256
+from Crypto.PublicKey import ECC, RSA
+from Crypto.Signature import DSS
 
 PROBE = sys.argv[1]
 W, H = 96, 64
@@ -30,16 +33,58 @@ NATIVE = struct.pack(">BBBBHHHBBB3x", 32, 24, 0, 1, 255, 255, 255, 16, 8, 0)
 
 
 class Wire:
-    """The bytes as they travel."""
+    """The bytes as they travel. It keeps them, so a check can look for something readable."""
 
     def __init__(self, connection):
-        self.socket = connection
+        self.socket, self.traffic = connection, bytearray()
 
     def send(self, data):
+        self.traffic += data
         self.socket.sendall(data)
 
     def receive(self):
-        return self.socket.recv(65536)
+        try:
+            data = self.socket.recv(65536)
+        except ConnectionResetError:  # It hung up with something of ours left to read.
+            data = b""
+        self.traffic += data
+        return data
+
+
+class Tls:
+    """TLS on top of that, as Python and OpenSSL speak it."""
+
+    def __init__(self, wire, context, early=b""):
+        self.wire, self.incoming, self.outgoing = wire, ssl.MemoryBIO(), ssl.MemoryBIO()
+        self.incoming.write(early)
+        self.tls = context.wrap_bio(self.incoming, self.outgoing, server_side=True)
+        self.run(self.tls.do_handshake)
+
+    def run(self, step, *values):
+        while True:
+            try:
+                return step(*values)
+            except ssl.SSLWantReadError:
+                self.flush()
+                data = self.wire.receive()
+                if not data:
+                    return b""
+                self.incoming.write(data)
+            except ssl.SSLZeroReturnError:
+                return b""
+            finally:
+                self.flush()
+
+    def flush(self):
+        if self.outgoing.pending:
+            self.wire.send(self.outgoing.read())
+
+    def send(self, data):
+        while data:
+            data = data[self.run(self.tls.write, data):]
+
+    def receive(self):
+        return self.run(self.tls.read, 65536)
 
 
 class Sealed:
@@ -86,7 +131,8 @@ class Peer:
             self.socket = listener.accept()[0]
         self.socket.settimeout(10)
         self.socket.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
-        self.wire, self.pending = Wire(self.socket), b""
+        self.wire = self.raw = Wire(self.socket)
+        self.pending = b""
         self.lines, self.condition, self.cursor = [], threading.Condition(), 0
         threading.Thread(target=self.follow, daemon=True).start()
 
@@ -187,6 +233,9 @@ class Peer:
     def update(self, *rectangles, count=None):
         self.send(struct.pack(">BxH", 0, len(rectangles) if count is None else count) + b"".join(rectangles))
 
+    def encrypt(self, context):
+        self.wire, self.pending = Tls(self.wire, context, self.pending), b""
+
     def picture(self):
         name = tempfile.mktemp(prefix="slate-wire-")
         self.say("save " + name)
@@ -224,6 +273,54 @@ def vnc_key(data):
 
 def vnc_answer(challenge, password):
     return DES.new(vnc_key(password.ljust(8, b"\0")[:8]), DES.MODE_ECB).encrypt(challenge)
+
+
+def der(tag, *parts):
+    body = b"".join(parts)
+    size = len(body).to_bytes(2, "big").lstrip(b"\0")
+    return bytes([tag]) + (size if len(body) < 128 else bytes([128 + len(size)]) + size) + body
+
+
+def once(function):
+    """Keeps the result. The checks run side by side and have to agree on it."""
+    guard, cached = threading.Lock(), functools.lru_cache(None)(function)
+
+    def call():
+        with guard:
+            return cached()
+    return call
+
+
+@once
+def certificate():
+    """A new key with a certificate that it signed itself, and the pin that the viewer should show."""
+    key = ECC.generate(curve="P-256")
+    public = key.public_key().export_key(format="DER")
+    method = der(0x30, bytes.fromhex("06082a8648ce3d040302"))
+    who = der(0x30, der(0x31, der(0x30, bytes.fromhex("0603550403"), der(0x0C, b"wire.test"))))
+    valid = der(0x30, der(0x17, b"200101000000Z"), der(0x17, b"400101000000Z"))
+    facts = der(0x30, der(2, b"\1"), method, who, valid, who, public)
+    signature = DSS.new(key, "fips-186-3", "der").sign(SHA256.new(facts))
+    whole = der(0x30, facts, method, der(3, b"\0", signature))
+    pem = key.export_key(format="PEM") + "\n" + ssl.DER_cert_to_PEM_cert(whole)
+    return pem, base64.b64encode(hashlib.sha256(public).digest()).decode()
+
+
+def tls(version=ssl.TLSVersion.TLSv1_3):
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    with tempfile.NamedTemporaryFile("w", suffix=".pem") as file:
+        file.write(certificate()[0])
+        file.flush()
+        context.load_cert_chain(file.name)
+    context.minimum_version = context.maximum_version = version
+    return context
+
+
+def anonymous_tls():
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    context.maximum_version = ssl.TLSVersion.TLSv1_2
+    context.set_ciphers("AECDH-AES256-SHA:@SECLEVEL=0")
+    return context
 
 
 checks = {}
@@ -332,7 +429,7 @@ def plain_login_without_encryption(p):
     p.start()
 
 
-@functools.lru_cache(None)
+@once
 def server_key():
     return RSA.generate(1024)
 
@@ -412,17 +509,150 @@ def rsa_aes_in_one_piece(p):
     assert p.picture()[2] == rgb(0x654321)
 
 
-@check(["password=apple pie"])
-def rsa_aes_for_the_login(p):
-    plain = p.wire
-    assert rsa_aes(p, 6, False) == (b"", b"apple pie")
-    # What the viewer sends from here on is plain, and so is what the server sends.
-    p.pending, p.wire = p.wire.data, plain
+@check(["user=ann", "password=apple pie"])
+def changed_rsa_aes_traffic_ends_the_session(p):
+    rsa_aes(p, 5, True)
+    p.send("I", 0)
+    p.start()
+    data = bytearray(p.wire.seal(struct.pack(">BxH", 0, 1) + solid(0x123456)))
+    data[100] ^= 1
+    p.socket.sendall(data)
+    p.expect("^ended The encrypted connection was tampered with$")
+
+
+# Encryption
+
+def vencrypt(p, kind, context=None):
+    """Agrees on one of VeNCrypt's types and starts TLS if it has any."""
+    p.version()
+    p.send("BB", 1, 19)
+    assert p.get("B") == 19
+    p.send("BB", 0, 2)
+    assert p.get("BB") == (0, 2)
+    p.send("BBI", 0, 1, kind)
+    assert p.get("I") == kind
+    if context:
+        p.send("B", 1)
+        p.encrypt(context)
+
+
+def plain_login(p):
+    assert p.get("II") == (3, 9) and p.read(12) == b"annapple pie"
+
+
+def readable(p):
+    """Uses the session in both directions and returns what of that someone on the way can read."""
     p.send("I", 0)
     p.start()
     p.update(solid(0x123456))
     p.expect("^update")
     assert p.picture()[2] == rgb(0x123456)
+    p.say("key 115")
+    p.until(4)
+    p.say("copy from the viewer")
+    assert p.until(6)[1] == b"from the viewer"
+    p.send(struct.pack(">B3xI", 3, 15) + b"from the server")
+    p.expect("^clipboard from the server$")
+    secrets = {"password": b"apple pie", "picture": struct.pack("<I", 0x123456) * 8,
+               "key": struct.pack(">BBxxI", 4, 1, 115), "text": b"from the viewer", "other text": b"from the server"}
+    return [name for name, secret in secrets.items() if secret in p.raw.traffic]
+
+
+@check(["user=ann", "password=apple pie"])
+def nothing_is_hidden_without_encryption(p):
+    vencrypt(p, 256)
+    plain_login(p)
+    assert readable(p) == ["password", "picture", "key", "text", "other text"]
+
+
+def tls_with_certificate(p, version, name):
+    vencrypt(p, 262, tls(version))
+    # The viewer shows the key before it sends anything else.
+    assert p.expect("^proof ") == f"proof {certificate()[1]} 1 wire.test"
+    plain_login(p)
+    assert readable(p) == []
+    assert f" | {name} · " in next(line for line in p.lines if line.startswith("connected"))
+
+
+@check(["user=ann", "password=apple pie"])
+def tls_1_3_hides_everything(p):
+    tls_with_certificate(p, ssl.TLSVersion.TLSv1_3, "TLSv1.3")
+
+
+@check(["user=ann", "password=apple pie"])
+def tls_1_2_hides_everything(p):
+    tls_with_certificate(p, ssl.TLSVersion.TLSv1_2, "TLSv1.2")
+
+
+@check(["user=ann", "password=apple pie"])
+def anonymous_tls_hides_everything(p):
+    vencrypt(p, 259, anonymous_tls())
+    plain_login(p)
+    assert readable(p) == []
+    assert not [line for line in p.lines if line.startswith("proof")]  # There is no key to check.
+
+
+@check(["password=apple pie"])
+def older_anonymous_tls_hides_everything(p):
+    p.version()
+    p.send("BB", 1, 18)
+    assert p.get("B") == 18
+    p.encrypt(anonymous_tls())
+    p.send("BB", 1, 2)
+    assert p.get("B") == 2
+    challenge = os.urandom(16)
+    p.send(challenge)
+    answer = p.read(16)
+    assert answer == vnc_answer(challenge, b"apple pie")
+    assert readable(p) == [] and challenge not in p.raw.traffic and answer not in p.raw.traffic
+
+
+@check(["user=ann", "password=apple pie"])
+def rsa_aes_hides_everything(p):
+    assert rsa_aes(p, 129, True) == (b"ann", b"apple pie")
+    assert readable(p) == []
+
+
+@check(["password=apple pie"])
+def rsa_aes_can_hide_the_login_alone(p):
+    plain = p.wire
+    rsa_aes(p, 130, False)
+    p.pending, p.wire = p.wire.data, plain
+    assert readable(p) == ["picture", "key", "text", "other text"]
+    assert " | RSA-AES |  | " in next(line for line in p.lines if line.startswith("connected"))
+
+
+@check(["user=ann", "password=apple pie", "distrust"])
+def refused_key_gets_no_password(p):
+    vencrypt(p, 262, tls())
+    p.expect("^proof ")
+    assert p.wire.receive() == b""
+    p.expect("^ended Cancelled$")
+
+
+@check(["user=ann", "password=apple pie", "distrust"])
+def refused_rsa_key_gets_no_password(p):
+    p.version()
+    p.send("BB", 1, 129)
+    assert p.get("B") == 129
+    key = server_key()
+    p.send(struct.pack(">I", 1024) + key.n.to_bytes(128, "big") + key.e.to_bytes(128, "big"))
+    p.expect("^proof ")
+    assert p.wire.receive() == b""
+    p.expect("^ended Cancelled$")
+
+
+@check(["user=ann", "password=apple pie"])
+def changed_traffic_ends_the_session(p):
+    vencrypt(p, 262, tls())
+    plain_login(p)
+    p.send("I", 0)
+    p.start()
+    p.wire.tls.write(struct.pack(">BxH", 0, 1) + solid(0x123456))
+    data = bytearray(p.wire.outgoing.read())
+    data[len(data) // 2] ^= 1
+    p.socket.sendall(data)
+    p.expect("^ended The encrypted connection failed$")
 
 
 @check(["password=secret12", "protection=1"])
