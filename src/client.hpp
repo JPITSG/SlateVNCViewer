@@ -92,6 +92,7 @@ class Client {
     void initialize(const Session&);
     void loop();
     void update();
+    void changed(const Rect&);
     void present();
     void tune(std::uint64_t bytes, double seconds);
     void encodings(Packet&);

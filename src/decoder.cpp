@@ -14,6 +14,9 @@ constexpr int zrleStream = 4, zlibStream = 5;
 // while that one is awake and has nothing to do.
 constexpr std::int64_t smallEffort = 96 * 96, tinyEffort = 32 * 32;
 constexpr size_t maxWaiting = 48 << 20;
+// Decoding can start before a rectangle is complete. That is worth it for the last one
+// and for any that takes this many bytes more. Others go to another thread as a whole.
+constexpr size_t slowData = 128 * 1024;
 // Waking a thread takes about as long as decoding a rectangle, so it looks around for
 // this long before it sleeps.
 constexpr auto patience = std::chrono::microseconds(60);
@@ -42,8 +45,10 @@ class Cursor {
 
   public:
     explicit Cursor(View v) : p(v.data()), end(v.data() + v.size()) {}
+    size_t left() const { return size_t(end - p); }
+    Byte next() const { return *p; }
     const Byte* take(size_t n) {
-        if (size_t(end - p) < n) throw Violation("The server sent an incomplete rectangle");
+        if (left() < n) throw Violation("The server sent an incomplete rectangle");
         const Byte* at = p;
         p += n;
         return at;
@@ -85,66 +90,96 @@ template <typename Input> int runLength(Input& in) {
 }
 
 // ZRLE and TRLE share the way they write tiles. Only TRLE can use the last palette again.
-template <typename Input>
-void tiles(Input& in, Framebuffer& screen, const Converter& pixels, const Rect& area, int side, bool reuse) {
-    const size_t size = size_t(pixels.compactSize());
-    Pixel palette[128]{};
+class Mosaic {
+    Framebuffer& screen;
+    const Converter& pixels;
+    const Rect area;
+    const int side;
+    const bool reuse;
+    int x, y; // Where the next tile goes.
     int colors = 0;
-    auto readPalette = [&](int count) {
+    Pixel palette[128]{};
+
+    Rect tile() const { return {x, y, std::min(side, area.right() - x), std::min(side, area.bottom() - y)}; }
+
+  public:
+    Mosaic(Framebuffer& s, const Converter& c, const Rect& r, int tile, bool palettes)
+        : screen(s), pixels(c), area(r), side(tile), reuse(palettes), x(r.x), y(r.y) {}
+    bool more() const { return !area.empty() && y < area.bottom(); }
+    int row() const { return y; }
+    // No valid tile that starts with this byte takes more bytes than this here.
+    size_t most(int kind) const {
+        const Rect t = tile();
+        const size_t color = size_t(pixels.compactSize()), count = size_t(t.area());
+        if (kind == 0) return 1 + count * color;
+        if (kind == 1) return 1 + color;
+        if (kind == 128) return 1 + count * (color + 1);
+        if (kind > 128) return 1 + size_t(kind - 128) * color + count;
+        return 1 + size_t(kind) * color + size_t(t.w * depth(kind) + 7) / 8 * size_t(t.h);
+    }
+    template <typename Input> void add(Input& in) {
+        draw(in, tile());
+        x += side;
+        if (x < area.right()) return;
+        x = area.x;
+        y += side;
+    }
+
+  private:
+    static int depth(int count) { return count <= 2 ? 1 : count <= 4 ? 2 : 4; }
+    template <typename Input> void readPalette(Input& in, int count) {
+        const size_t size = size_t(pixels.compactSize());
         const Byte* p = in.take(size_t(count) * size);
         for (int i = 0; i < count; ++i)
             palette[i] = pixels.compact(p + size_t(i) * size);
         colors = count;
-    };
-    for (int y = area.y; y < area.bottom(); y += side)
-        for (int x = area.x; x < area.right(); x += side) {
-            const Rect tile{x, y, std::min(side, area.right() - x), std::min(side, area.bottom() - y)};
-            int kind = in.u8();
-            if (kind == 0) {
-                for (int row = 0; row < tile.h; ++row)
-                    pixels.compactLine(in.take(size_t(tile.w) * size), screen.at(x, y + row), tile.w);
-                continue;
-            }
-            if (kind == 1) {
-                palette[0] = pixels.compact(in.take(size));
-                colors = 1;
-                screen.fill(tile, palette[0]);
-                continue;
-            }
-            if (kind == 128) {
-                for (Runs runs(screen, tile); runs.more();) {
-                    const Pixel color = pixels.compact(in.take(size));
-                    runs.add(color, runLength(in));
-                }
-                continue;
-            }
-            const bool packed = kind < 128, last = kind == 127 || kind == 129;
-            if (last ? !reuse || !colors : packed && kind > 16)
-                throw Violation("The server sent an unknown tile type");
-            if (!last) readPalette(packed ? kind : kind - 128);
-            if (packed) {
-                const int bits = colors <= 2 ? 1 : colors <= 4 ? 2 : 4;
-                const size_t stride = size_t(tile.w * bits + 7) / 8;
-                for (int row = 0; row < tile.h; ++row) {
-                    const Byte* p = in.take(stride);
-                    Pixel* to = screen.at(x, y + row);
-                    if (bits == 1)
-                        expandBits(p, to, tile.w, palette[0], palette[1]);
-                    else if (bits == 2)
-                        for (int i = 0; i < tile.w; ++i)
-                            to[i] = palette[p[i / 4] >> (6 - i % 4 * 2) & 3];
-                    else
-                        for (int i = 0; i < tile.w; ++i)
-                            to[i] = palette[p[i / 2] >> (4 - i % 2 * 4) & 15];
-                }
-                continue;
-            }
-            for (Runs runs(screen, tile); runs.more();) {
-                const Byte index = in.u8();
-                runs.add(palette[index & 127], index & 128 ? runLength(in) : 1);
-            }
+    }
+    template <typename Input> void draw(Input& in, const Rect& tile) {
+        const size_t size = size_t(pixels.compactSize());
+        const int kind = in.u8();
+        if (kind == 0) {
+            for (int row = 0; row < tile.h; ++row)
+                pixels.compactLine(in.take(size_t(tile.w) * size), screen.at(tile.x, tile.y + row), tile.w);
+            return;
         }
-}
+        if (kind == 1) {
+            readPalette(in, 1);
+            return screen.fill(tile, palette[0]);
+        }
+        if (kind == 128) {
+            for (Runs runs(screen, tile); runs.more();) {
+                const Pixel color = pixels.compact(in.take(size));
+                runs.add(color, runLength(in));
+            }
+            return;
+        }
+        const bool packed = kind < 128, last = kind == 127 || kind == 129;
+        if (last ? !reuse || !colors : packed && kind > 16)
+            throw Violation("The server sent an unknown tile type");
+        if (!last) readPalette(in, packed ? kind : kind - 128);
+        if (packed) {
+            const int bits = depth(colors);
+            const size_t stride = size_t(tile.w * bits + 7) / 8;
+            for (int row = 0; row < tile.h; ++row) {
+                const Byte* p = in.take(stride);
+                Pixel* to = screen.at(tile.x, tile.y + row);
+                if (bits == 1)
+                    expandBits(p, to, tile.w, palette[0], palette[1]);
+                else if (bits == 2)
+                    for (int i = 0; i < tile.w; ++i)
+                        to[i] = palette[p[i / 4] >> (6 - i % 4 * 2) & 3];
+                else
+                    for (int i = 0; i < tile.w; ++i)
+                        to[i] = palette[p[i / 2] >> (4 - i % 2 * 4) & 15];
+            }
+            return;
+        }
+        for (Runs runs(screen, tile); runs.more();) {
+            const Byte index = in.u8();
+            runs.add(palette[index & 127], index & 128 ? runLength(in) : 1);
+        }
+    }
+};
 } // namespace
 
 const char* encodingName(std::int32_t e) {
@@ -232,18 +267,20 @@ Decoder::Job& Decoder::fresh(const Rect& area, int kind) {
     job.data.clear();
     return job;
 }
+// Whether this thread should decode it right away. "missing" is how much still has to arrive.
+bool Decoder::now(const Job& job, size_t missing, bool final) {
+    // With nothing else open, the streams and the screen belong to this thread.
+    if (!open.load(std::memory_order_acquire))
+        return !failure && (final || job.effort() <= smallEffort || missing > slowData || workers.empty());
+    if (job.effort() > tinyEffort && !(final && missing)) return false;
+    std::lock_guard lock(guard);
+    return !failure && unblocked(job, last);
+}
 // Takes the one that fresh() returned.
 void Decoder::submit(Job& job, bool final) {
-    // With nothing else open, the streams and the screen belong to this thread.
-    if (!open.load(std::memory_order_acquire) && !failure &&
-        (final || job.effort() <= smallEffort || workers.empty()))
-        return run(job, *own, false);
+    if (now(job, 0, final)) return run(job, *own, false);
     std::unique_lock lock(guard);
     const bool free = unblocked(job, last);
-    if (free && !failure && job.effort() <= tinyEffort) {
-        lock.unlock();
-        return run(job, *own, false);
-    }
     waitingBytes += job.data.size();
     queue[last++ % room] = std::move(blank);
     if (!spare.empty()) {
@@ -394,6 +431,30 @@ void Decoder::loop() {
     }
 }
 
+// Some rows of a rectangle, from its expanded data.
+void Decoder::paint(const Job& job, const Byte* data, int from, int count) {
+    const Rect& r = job.area;
+    const size_t stride = job.size / size_t(r.h);
+    for (int y = r.y + from; count--; ++y, data += stride) {
+        Pixel* to = screen.at(r.x, y);
+        switch (job.kind) {
+        case Job::Plain:
+            pixels.line(data, to, r.w);
+            break;
+        case Job::TightPlain:
+            pixels.tightLine(data, to, r.w);
+            break;
+        case Job::Bits:
+            expandBits(data, to, r.w, job.palette[0], job.palette[1]);
+            break;
+        case Job::Indexed:
+            expandBytes(data, to, r.w, job.palette);
+            break;
+        default:
+            break;
+        }
+    }
+}
 void Decoder::run(Job& job, Tools& tools, bool shared) {
     const Rect& r = job.area;
     for (int i = 0; i < 4; ++i)
@@ -404,39 +465,23 @@ void Decoder::run(Job& job, Tools& tools, bool shared) {
         const size_t size = streams[zrleStream].all(job.data, tools.scratch, limit);
         if (shared) release(job);
         Cursor cursor({tools.scratch.data(), size});
-        tiles(cursor, screen, pixels, r, 64, false);
-    } else if (job.stream >= 0) {
+        for (Mosaic mosaic(screen, pixels, r, 64, false); mosaic.more();)
+            mosaic.add(cursor);
+        return;
+    }
+    if (job.stream >= 0) {
         // One spare vector at the end, because rows load whole vectors at a time.
         if (tools.scratch.size() < job.size + 32) tools.scratch.resize(job.size + 32);
         streams[job.stream].exact(job.data, tools.scratch.data(), job.size);
         if (shared) release(job);
         data = tools.scratch.data();
     }
-    const size_t w = size_t(r.w);
     switch (job.kind) {
-    case Job::Plain:
-        for (int y = 0; y < r.h; ++y)
-            pixels.line(data + size_t(y) * w * size_t(pixels.size()), screen.at(r.x, r.y + y), r.w);
-        break;
     case Job::Copy:
         screen.copy(r, job.source.x, job.source.y);
         break;
     case Job::Fill:
         screen.fill(r, job.palette[0]);
-        break;
-    case Job::TightPlain:
-        for (int y = 0; y < r.h; ++y)
-            pixels.tightLine(data + size_t(y) * w * size_t(pixels.compactSize()), screen.at(r.x, r.y + y),
-                             r.w);
-        break;
-    case Job::Bits:
-        for (int y = 0; y < r.h; ++y)
-            expandBits(data + size_t(y) * ((w + 7) / 8), screen.at(r.x, r.y + y), r.w, job.palette[0],
-                       job.palette[1]);
-        break;
-    case Job::Indexed:
-        for (int y = 0; y < r.h; ++y)
-            expandBytes(data + size_t(y) * w, screen.at(r.x, r.y + y), r.w, job.palette);
         break;
     case Job::Gradient:
         ungradient(data, screen, r, pixels);
@@ -455,37 +500,104 @@ void Decoder::run(Job& job, Tools& tools, bool shared) {
             tj3GetErrorCode(tools.jpeg) == TJERR_FATAL)
             throw Violation("The server sent a damaged JPEG image");
         break;
-    case Job::Tiles:
-        break;
+    default:
+        paint(job, data, 0, r.h);
+    }
+}
+// Decodes a rectangle of compressed data while it arrives, piece by piece. The pieces
+// are small enough to stay in the processor's cache.
+void Decoder::follow(const Job& job, size_t left) {
+    const Rect& r = job.area;
+    const size_t stride = job.size / size_t(r.h), size = std::max<size_t>(128 * 1024, stride * 2);
+    if (pieceSize < size) {
+        piece.reset(new Byte[size + 32]);
+        pieceSize = size;
+    }
+    for (int i = 0; i < 4; ++i)
+        if (job.resets & (1u << i)) streams[i].reset();
+    Inflater& stream = streams[job.stream];
+    const bool tiles = job.kind == Job::Tiles;
+    Mosaic mosaic(screen, pixels, r, 64, false);
+    size_t have = 0, open = tiles ? SIZE_MAX : job.size; // Expanded but not painted, and not expanded.
+    int row = r.y;
+    auto more = [&] {
+        const View data = in.some(left);
+        left -= data.size();
+        stream.feed(data);
+    };
+    if (left)
+        more();
+    else
+        stream.feed({});
+    while (tiles ? mosaic.more() : row < r.bottom()) {
+        const size_t room = std::min(size - have, open), n = stream.expand(piece.get() + have, room);
+        have += n;
+        open -= n;
+        size_t used;
+        int next;
+        if (tiles) {
+            Cursor cursor({piece.get(), have});
+            // Runs can end a tile early, so the last ones may have to wait for the end of the data.
+            const bool complete = n < room && !left;
+            while (mosaic.more() &&
+                   (complete || (cursor.left() && cursor.left() >= mosaic.most(cursor.next()))))
+                mosaic.add(cursor);
+            used = have - cursor.left();
+            next = std::min(mosaic.row(), r.bottom());
+        } else {
+            const int rows = int(have / stride);
+            paint(job, piece.get(), row - r.y, rows);
+            used = size_t(rows) * stride;
+            next = row + rows;
+        }
+        have -= used;
+        std::memmove(piece.get(), piece.get() + used, have);
+        const Rect done{r.x, row, r.w, next - row};
+        row = next;
+        if (!done.empty() && arrived) arrived(done);
+        if (n == room || row == r.bottom()) continue;
+        if (!left) throw Violation("The server sent damaged compressed data");
+        more();
+    }
+    for (;;) {
+        stream.rest();
+        if (!left) break;
+        more();
     }
 }
 
-void Decoder::rectangle(const Rect& r, std::int32_t encoding, bool final) {
+Rect Decoder::rectangle(const Rect& r, std::int32_t encoding, bool final) {
     if (!screen.bounds().contains(r)) throw Violation("The server sent a rectangle outside the screen");
-    if (encoding == CopyRect) {
+    switch (encoding) {
+    case CopyRect: {
         const int x = int(in.u16()), y = int(in.u16());
         Job& job = fresh(r, Job::Copy);
         job.source = {x, y, r.w, r.h};
         if (!screen.bounds().contains(job.source))
             throw Violation("The server copied from outside the screen");
         if (!r.empty()) submit(job, final);
-        return;
+        return r;
     }
-    switch (encoding) {
     case Raw:
-        return raw(r, final);
+        return raw(r);
     case Tight:
         return tight(r, final);
     case Hextile:
-        finish();
         return hextile(r);
     case RRE:
     case CoRRE:
-        finish();
         return rre(r, encoding == CoRRE);
-    case TRLE:
+    case TRLE: {
         finish();
-        return tiles(in, screen, pixels, r, 16, true);
+        int row = r.y;
+        for (Mosaic mosaic(screen, pixels, r, 16, true); mosaic.more();) {
+            mosaic.add(in);
+            if (mosaic.row() != row && arrived)
+                arrived({r.x, row, r.w, std::min(mosaic.row(), r.bottom()) - row});
+            row = mosaic.row();
+        }
+        return {};
+    }
     case ZRLE:
     case Zlib: {
         const std::uint32_t size = in.u32();
@@ -495,33 +607,55 @@ void Decoder::rectangle(const Rect& r, std::int32_t encoding, bool final) {
         job.stream = encoding == ZRLE ? zrleStream : zlibStream;
         job.streams = 1u << job.stream;
         job.size = size_t(r.area()) * size_t(pixels.size());
-        in.read(job.data, size);
-        return submit(job, final);
+        return compressed(job, size, final);
     }
     }
     throw Violation("The server used an encoding that was not offered");
 }
-
-void Decoder::raw(const Rect& r, bool final) {
-    if (r.empty()) return;
-    const size_t row = size_t(r.w) * size_t(pixels.size());
-    Job& job = fresh(r, Job::Plain);
-    bool free = !open.load(std::memory_order_acquire);
-    if (!free) {
-        std::lock_guard lock(guard);
-        free = unblocked(job, last);
+Rect Decoder::compressed(Job& job, size_t size, bool final) {
+    const Rect r = job.area;
+    if (!r.empty() && job.kind != Job::Gradient && now(job, size - std::min(size, in.buffered()), final)) {
+        follow(job, size);
+        return {};
     }
-    if (free && pixels.native()) {
-        // From the network straight to the screen.
-        if (r.w == screen.width())
-            in.read(reinterpret_cast<Byte*>(screen.at(0, r.y)), row * size_t(r.h));
-        else
-            for (int y = 0; y < r.h; ++y)
-                in.read(reinterpret_cast<Byte*>(screen.at(r.x, r.y + y)), row);
-        return;
-    }
-    in.read(job.data, row * size_t(r.h));
+    in.read(job.data, size);
     submit(job, final);
+    return r;
+}
+
+Rect Decoder::raw(const Rect& r) {
+    if (r.empty()) return {};
+    if (open.load(std::memory_order_acquire)) {
+        bool free;
+        {
+            std::lock_guard lock(guard);
+            free = unblocked(fresh(r, Job::Plain), last);
+        }
+        if (!free) finish();
+    }
+    const size_t row = size_t(r.w) * size_t(pixels.size());
+    // What is there gets shown before this thread has to wait for more.
+    int shown = 0;
+    auto report = [&](int y) {
+        if (arrived && y > shown) arrived({r.x, r.y + shown, r.w, y - shown});
+        shown = y;
+    };
+    // From the network straight to the screen, if the pixels need no conversion.
+    if (pixels.native() && r.w == screen.width()) {
+        Byte* to = reinterpret_cast<Byte*>(screen.at(0, r.y));
+        for (size_t have = 0, all = row * size_t(r.h); have < all; report(int(have / row)))
+            have += in.part(to + have, all - have);
+        return {};
+    }
+    for (int y = 0; y < r.h; ++y) {
+        if (in.buffered() < row) report(y);
+        if (pixels.native())
+            in.read(reinterpret_cast<Byte*>(screen.at(r.x, r.y + y)), row);
+        else
+            pixels.line(in.take(row), screen.at(r.x, r.y + y), r.w);
+    }
+    report(r.h);
+    return {};
 }
 
 size_t Decoder::compactLength() {
@@ -533,7 +667,7 @@ size_t Decoder::compactLength() {
     }
     return n;
 }
-void Decoder::tight(const Rect& r, bool final) {
+Rect Decoder::tight(const Rect& r, bool final) {
     const Byte control = in.u8();
     const int kind = control >> 4;
     const size_t size = size_t(pixels.compactSize());
@@ -542,12 +676,14 @@ void Decoder::tight(const Rect& r, bool final) {
     if (kind == 8) {
         job.kind = Job::Fill;
         job.palette[0] = pixels.tight(in.take(size));
-        return submit(job, final);
+        submit(job, final);
+        return r;
     }
     if (kind == 9) {
         job.kind = Job::Jpeg;
         in.read(job.data, compactLength());
-        return submit(job, final);
+        submit(job, final);
+        return r;
     }
     if (kind > 7) throw Violation("The server sent an unknown Tight rectangle");
     size_t row = size_t(r.w) * size;
@@ -567,17 +703,18 @@ void Decoder::tight(const Rect& r, bool final) {
             throw Violation("The server sent an unknown Tight filter");
     }
     job.size = row * size_t(r.h);
-    if (job.size < 12)
+    if (job.size < 12) {
         in.read(job.data, job.size); // Too short to compress.
-    else {
-        job.stream = kind & 3;
-        job.streams |= 1u << job.stream;
-        in.read(job.data, compactLength());
+        submit(job, final);
+        return r;
     }
-    submit(job, final);
+    job.stream = kind & 3;
+    job.streams |= 1u << job.stream;
+    return compressed(job, compactLength(), final);
 }
 
-void Decoder::rre(const Rect& r, bool compact) {
+Rect Decoder::rre(const Rect& r, bool compact) {
+    finish();
     const std::uint32_t count = in.u32();
     const size_t size = size_t(pixels.size());
     screen.fill(r, pixels.pixel(in.take(size)));
@@ -592,11 +729,13 @@ void Decoder::rre(const Rect& r, bool compact) {
         if (!r.contains(to)) throw Violation("The server sent a rectangle outside the screen");
         screen.fill(to, color);
     }
+    return r;
 }
-void Decoder::hextile(const Rect& r) {
+Rect Decoder::hextile(const Rect& r) {
+    finish();
     const size_t size = size_t(pixels.size());
     Pixel background = 0, foreground = 0;
-    for (int y = r.y; y < r.bottom(); y += 16)
+    for (int y = r.y; y < r.bottom(); y += 16) {
         for (int x = r.x; x < r.right(); x += 16) {
             const Rect tile{x, y, std::min(16, r.right() - x), std::min(16, r.bottom() - y)};
             const Byte kind = in.u8();
@@ -621,5 +760,8 @@ void Decoder::hextile(const Rect& r) {
                 screen.fill(part, colored ? pixels.pixel(p) : foreground);
             }
         }
+        if (arrived) arrived({r.x, y, r.w, std::min(16, r.bottom() - y)});
+    }
+    return {};
 }
 } // namespace slate

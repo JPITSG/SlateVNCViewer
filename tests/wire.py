@@ -411,6 +411,41 @@ def slow_update_appears_early(p):
 
 
 @check()
+def slow_rectangle_appears_early(p):
+    p.open()
+    p.update(rectangle(0, 0, W, 256, SIZE))
+    p.expect("^size")
+    # Four bands of 64 rows that arrive in small pieces without a longer pause.
+    colors = [0x102030, 0x405060, 0x708090, 0xA0B0C0]
+    raw = [struct.pack("<I", c) * (W * 64) for c in colors]
+    tight = [c.to_bytes(3, "big") * (W * 64) for c in colors]
+    tiles = [(b"\x00" + c.to_bytes(3, "little") * 4096 + b"\x00" + c.to_bytes(3, "little") * 2048) for c in colors]
+    for encoding, bands in ((0, raw), (6, raw), (16, tiles), (7, tight)):
+        p.update(solid(0, W, 256))
+        p.expect("^update")
+        if encoding:
+            pack = zlib.compressobj(0)  # Stored, so that every row takes its time.
+            bands = [pack.compress(band) + pack.flush(zlib.Z_SYNC_FLUSH) for band in bands]
+        size = sum(map(len, bands))
+        head = b"" if not encoding else struct.pack(">I", size)
+        if encoding == 7:
+            head = b"\x01" + bytes([size & 127 | 128, size >> 7 & 127 | 128, size >> 14])
+        p.send(struct.pack(">BxH", 0, 1) + rectangle(0, 0, W, 256, encoding, head))
+        first = b"".join(bands[:3])
+        for i in range(0, len(first), 4096):
+            p.send(first[i:i + 4096])
+            time.sleep(0.01)
+        p.expect("^update")
+        width, height, picture = p.picture()
+        assert (width, height) == (W, 256)
+        assert picture[:3 * W * 64] == rgb(colors[0], W * 64), encoding
+        assert picture[-3 * W * 64:] == rgb(0, W * 64), encoding
+        p.send(bands[3])
+        while p.picture()[2] != b"".join(rgb(c, W * 64) for c in colors):
+            p.expect("^update")
+
+
+@check()
 def streaming(p):
     p.open()
     assert {FENCE, CU} <= set(p.offered)

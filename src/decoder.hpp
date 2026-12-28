@@ -5,6 +5,7 @@
 #include "sync.hpp"
 #include <atomic>
 #include <exception>
+#include <functional>
 #include <thread>
 
 namespace slate {
@@ -33,6 +34,8 @@ class Decoder {
     Converter pixels;
     Inflater streams[6]; // Four for Tight, then ZRLE and Zlib.
     std::unique_ptr<Tools> own;
+    std::unique_ptr<Byte[]> piece; // What follow() has expanded but not painted yet.
+    size_t pieceSize = 0;
 
     std::unique_ptr<Job> blank; // The reading thread fills this one.
     Mutex guard;                // For everything down to "closing".
@@ -52,6 +55,7 @@ class Decoder {
     std::vector<std::thread> workers;
 
     Job& fresh(const Rect&, int kind);
+    bool now(const Job&, size_t missing, bool final);
     void submit(Job&, bool final);
     bool full() const;
     bool unblocked(const Job&, size_t before) const;
@@ -61,12 +65,15 @@ class Decoder {
     void help(std::unique_lock<Mutex>&, size_t index, Tools&);
     void release(Job&);
     void await(std::unique_lock<Mutex>&, bool everything);
+    void paint(const Job&, const Byte* data, int from, int count);
     void run(Job&, Tools&, bool shared);
+    void follow(const Job&, size_t left);
     void loop();
-    void raw(const Rect&, bool final);
-    void tight(const Rect&, bool final);
-    void rre(const Rect&, bool compact);
-    void hextile(const Rect&);
+    Rect compressed(Job&, size_t size, bool final);
+    Rect raw(const Rect&);
+    Rect tight(const Rect&, bool final);
+    Rect rre(const Rect&, bool compact);
+    Rect hextile(const Rect&);
     size_t compactLength();
 
   public:
@@ -74,8 +81,11 @@ class Decoder {
     ~Decoder();
     void format(const Format&); // Between updates only.
     const Converter& converter() const { return pixels; }
-    // Reads one rectangle. "final" means that no other follows in this update.
-    void rectangle(const Rect&, std::int32_t encoding, bool final);
+    // Reads one rectangle. "final" means that no other follows in this update. Returns
+    // the part that is not on the screen before finish(), or that "arrived" did not get.
+    Rect rectangle(const Rect&, std::int32_t encoding, bool final);
+    // Gets each part of a rectangle that is on the screen while the rest still arrives.
+    std::function<void(const Rect&)> arrived;
     // Waits until every rectangle read so far is on the screen.
     void finish();
 };

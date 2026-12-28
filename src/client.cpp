@@ -181,9 +181,9 @@ void Client::stream(Packet& out, bool on) {
 }
 
 void Client::loop() {
-    // A slow update appears piece by piece.
+    decoder->arrived = [this](const Rect& r) { changed(r); };
     link->idle = [this] {
-        if (!damage.empty() && Clock::now() - lastShown > 60ms) present();
+        changed({});
         if (fences && !hidden && Clock::now() >= nextPing) ping();
     };
     for (;;) {
@@ -291,8 +291,7 @@ void Client::update() {
             moreButtons = true;
             continue;
         }
-        decoder->rectangle(r, encoding, i + 1 == count);
-        damage.add(r);
+        changed(decoder->rectangle(r, encoding, i + 1 == count));
         if (encoding != CopyRect) lastEncoding = encoding;
         rectangles.fetch_add(1, std::memory_order_relaxed);
         pixelCount.fetch_add(std::uint64_t(r.area()), std::memory_order_relaxed);
@@ -304,6 +303,11 @@ void Client::update() {
     decodeTime = decodeTime * 0.9 + milliseconds(now - updateStarted) * 0.1;
     const std::uint64_t bytes = in->received() - in->buffered() - updateBytes;
     tune(bytes, std::chrono::duration<double>(arrived - updateStarted).count());
+}
+// A slow update appears piece by piece.
+void Client::changed(const Rect& r) {
+    damage.add(r);
+    if (!damage.empty() && Clock::now() - lastShown > 60ms) present();
 }
 void Client::present() {
     decoder->finish();

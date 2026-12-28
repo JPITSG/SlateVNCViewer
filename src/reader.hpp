@@ -56,6 +56,16 @@ class Reader {
         begin += n;
         return p;
     }
+    // What arrived already, up to this many bytes. Waits for at least one.
+    View some(size_t max) {
+        if (begin == end) {
+            begin = end = 0;
+            fill(1);
+        }
+        const size_t n = std::min(max, end - begin);
+        begin += n;
+        return {buffer.get() + begin - n, n};
+    }
     Byte u8() { return *take(1); }
     unsigned u16() {
         const Byte* p = take(2);
@@ -70,20 +80,20 @@ class Reader {
         const Byte* p = take(8);
         return {p[0] << 8 | p[1], p[2] << 8 | p[3], p[4] << 8 | p[5], p[6] << 8 | p[7]};
     }
-    void read(Byte* to, size_t n) {
-        if (!n) return;
-        const size_t ready = std::min(n, end - begin);
-        std::memcpy(to, buffer.get() + begin, ready);
-        begin += ready;
-        to += ready;
-        n -= ready;
-        while (n >= 16 * 1024) {
-            const size_t got = source.read(to, n);
+    // The same for a block that goes elsewhere. Large ones skip the buffer.
+    size_t part(Byte* to, size_t max) {
+        if (begin == end && max >= 16 * 1024) {
+            const size_t got = source.read(to, max);
             count += got;
-            to += got;
-            n -= got;
+            return got;
         }
-        if (n) std::memcpy(to, take(n), n);
+        const View data = some(max);
+        std::memcpy(to, data.data(), data.size());
+        return data.size();
+    }
+    void read(Byte* to, size_t n) {
+        for (size_t have = 0; have < n;)
+            have += part(to + have, n - have);
     }
     void read(Bytes& to, size_t n) {
         to.resize(n);
