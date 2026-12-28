@@ -7,6 +7,7 @@ struct Inflater::State {
     z_stream z{};
     State() {
         if (inflateInit(&z) != Z_OK) throw std::bad_alloc();
+        inflateValidate(&z, 0); // The checksum would come at the end of the stream, which never ends.
     }
     ~State() { inflateEnd(&z); }
 };
