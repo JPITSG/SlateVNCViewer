@@ -4,6 +4,7 @@
 #include "pace.hpp"
 #include "security.hpp"
 #include <chrono>
+#include <set>
 
 namespace slate {
 enum class Quality { Automatic, Lossless, High, Medium, Low };
@@ -77,6 +78,7 @@ class Client {
     std::atomic<bool> streaming{}, canStream{};
     std::atomic<int> stopped{}; // Confirmations still to come after turning streaming off.
     std::atomic<int> width{}, height{};
+    std::set<std::uint32_t> named; // Keys that went down without a scan code. Only for key().
 
     Mutex guard; // For the following, which the user interface changes.
     std::vector<Screen> screens;

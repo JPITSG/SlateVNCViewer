@@ -645,10 +645,16 @@ void Client::sendPointer() {
 void Client::key(bool down, std::uint32_t keysym, std::uint32_t scanCode) {
     if (!active || settings.viewOnly) return;
     Packet out;
-    if (scanCodes && scanCode)
+    // The server may announce scan codes while a key is down, which still goes up as it went down.
+    if (scanCodes && scanCode && !named.count(keysym)) {
         out.u8(255).u8(0).u16(down).u32(keysym).u32(scanCode);
-    else if (keysym)
+    } else if (keysym) {
         out.u8(4).u8(down).u16(0).u32(keysym);
+        if (down)
+            named.insert(keysym);
+        else
+            named.erase(keysym);
+    }
     link->write(out);
 }
 void Client::refresh() {

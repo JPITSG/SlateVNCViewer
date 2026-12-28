@@ -178,11 +178,11 @@ int main(int argc, char** argv) {
             words >> file;
             probe.save(file);
         }
-        if (command == "key") {
+        if (command == "key" || command == "press" || command == "release") {
             std::uint32_t sym = 0, scan = 0;
             words >> sym >> scan;
-            client.key(true, sym, scan);
-            client.key(false, sym, scan);
+            if (command != "release") client.key(true, sym, scan);
+            if (command != "press") client.key(false, sym, scan);
         }
         if (command == "move") {
             int x = 0, y = 0;

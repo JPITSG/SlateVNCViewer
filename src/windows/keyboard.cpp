@@ -157,8 +157,8 @@ bool Keyboard::key(UINT vk, UINT scan, bool extended, bool down, bool repeated) 
         // Windows only reports this key when it is released.
         if (vk == VK_SNAPSHOT && it == held.end()) tap(key::Print, 0xb7);
         if (it != held.end()) {
-            if (it->second) send(false, it->second, scanCode(vk, scan, extended));
-            if (it->second == key::Level3Shift) thirdLevel = false;
+            if (it->second.name) send(false, it->second.name, it->second.code);
+            if (it->second.name == key::Level3Shift) thirdLevel = false;
             held.erase(it);
         }
         // It also leaves out one of both Shift keys.
@@ -166,17 +166,14 @@ bool Keyboard::key(UINT vk, UINT scan, bool extended, bool down, bool repeated) 
             for (UINT shift : {0x2au, 0x36u})
                 if (auto other = held.find(shift);
                     other != held.end() && GetAsyncKeyState(shift == 0x2a ? VK_LSHIFT : VK_RSHIFT) >= 0) {
-                    send(false, other->second, shift);
+                    send(false, other->second.name, other->second.code);
                     held.erase(other);
                 }
         return true;
     }
     if (it != held.end()) {
-        if (repeated) {
-            if (it->second) send(true, it->second, scanCode(vk, scan, extended));
-            return true;
-        }
-        if (it->second) send(false, it->second, scanCode(vk, scan, extended));
+        if (it->second.name) send(repeated, it->second.name, it->second.code);
+        if (repeated) return true;
         held.erase(it);
     }
     if (vk == VK_CONTROL && !extended) {
@@ -195,7 +192,7 @@ bool Keyboard::key(UINT vk, UINT scan, bool extended, bool down, bool repeated) 
         // If some program hooks the keyboard, Alt can come after its Ctrl has left already.
         if (auto control = held.find(0x1d);
             control != held.end() && DWORD(GetMessageTime()) - controlAt < 50) {
-            send(false, control->second, control->first);
+            send(false, control->second.name, control->second.code);
             held.erase(control);
         }
         thirdLevel = true;
@@ -206,8 +203,9 @@ bool Keyboard::key(UINT vk, UINT scan, bool extended, bool down, bool repeated) 
         corrected = -1;
     else if (vk != VK_SHIFT && vk != VK_CONTROL && vk != VK_MENU)
         matchLocks();
-    held[code] = name;
-    if (name) send(true, name, scanCode(vk, scan, extended));
+    const Sent sent{name, scanCode(vk, scan, extended)};
+    held[code] = sent;
+    if (name) send(true, sent.name, sent.code);
     return true;
 }
 
@@ -281,8 +279,8 @@ void Keyboard::tap(std::uint32_t name, std::uint32_t scan) {
     send(false, name, scan);
 }
 void Keyboard::release() {
-    for (auto& [code, name] : held)
-        if (name) send(false, name, code < 0x200 ? (code & 0x7f) | (code & 0x100 ? 0x80 : 0) : 0);
+    for (auto& [code, sent] : held)
+        if (sent.name) send(false, sent.name, sent.code);
     held.clear();
     accent = 0;
     thirdLevel = simulated = false;

@@ -211,6 +211,13 @@ class Peer:
             if kind == wanted and test(value):
                 return value
 
+    def key(self):
+        """The next key, by its name or with a scan code."""
+        while True:
+            kind, value = self.message()
+            if kind in (4, 255):
+                return value
+
     def version(self, text="RFB 003.008\n"):
         self.send(text.encode())
         return self.read(12)
@@ -1271,17 +1278,24 @@ def keys(p):
 @check()
 def scan_codes_and_locks(p):
     p.open()
-    p.say("key 97 30")
-    assert p.until(4) == (1, 97)
+    p.say("press 97 30")
+    assert p.key() == (1, 97)
     p.update(rectangle(0, 0, 0, 0, -258), rectangle(0, 0, 0, 0, -261, b"\5"), solid(1))
     p.expect("^update")
     p.say("stats")
     p.expect("locks=5")
+    p.say("press 97 30")  # A key that is down stays with its name until it is up.
+    assert p.key() == (1, 97)
+    p.say("release 97 30")
+    assert p.key() == (0, 97)
+    p.say("key 97 30")
+    assert p.key() == (0, 1, 97, 30)
+    assert p.key() == (0, 0, 97, 30)
     p.say("key 65507 157")
-    assert p.until(255) == (0, 1, 65507, 157)
-    assert p.until(255) == (0, 0, 65507, 157)
+    assert p.key() == (0, 1, 65507, 157)
+    assert p.key() == (0, 0, 65507, 157)
     p.say("key 8364")  # A character without a key of its own still goes by its name.
-    assert p.until(4) == (1, 8364)
+    assert p.key() == (1, 8364)
     p.update(rectangle(0, 0, 0, 0, 0x574D5668, struct.pack(">I", 2)), solid(2))
     p.expect("^update")
     p.say("stats")

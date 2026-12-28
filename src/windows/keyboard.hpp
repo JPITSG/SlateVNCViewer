@@ -27,9 +27,12 @@ class Keyboard {
     void matchLocks();
 
   private:
+    struct Sent {
+        std::uint32_t name, code;
+    };
     Send send;
-    std::map<UINT, std::uint32_t> held; // What each key on this keyboard sent.
-    std::set<UINT> taken;               // Keys that Windows did not get.
+    std::map<UINT, Sent> held; // What each key on this keyboard sent.
+    std::set<UINT> taken;      // Keys that Windows did not get.
     HWND window{};
     HHOOK hook{};
     std::uint32_t passed{}, arrived{}; // Keys that Windows did get, and those that came back.
