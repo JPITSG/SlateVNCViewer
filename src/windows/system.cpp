@@ -4,7 +4,6 @@
 #include <shlobj.h>
 #include <wincrypt.h>
 #include <mmsystem.h>
-#include <atomic>
 #include <cstring>
 
 namespace slate {
@@ -151,9 +150,12 @@ std::string unprotect(const Bytes& data) {
 }
 
 void hurry(bool on) {
-    static std::atomic<int> sessions{};
-    const int count = on ? ++sessions : --sessions;
-    if (count != (on ? 1 : 0)) return;
+    // One session can start at the moment the last one ends, and the later call has to win.
+    static Mutex guard;
+    static int sessions = 0;
+    std::lock_guard lock(guard);
+    sessions += on ? 1 : -1;
+    if (sessions != (on ? 1 : 0)) return;
     struct {
         ULONG version, control, state;
     } throttling{1, on ? 1u | 4u : 0u, 0}; // Neither slow down nor ignore the timer resolution.
