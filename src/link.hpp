@@ -39,6 +39,7 @@ class Link final : public Source {
 
     void push(View);
     void flush();
+    bool catchUp();
     // Like Socket's. The first reads ahead, the others return data after decryption.
     int more();
     int receive(Byte*, size_t);
@@ -56,9 +57,9 @@ class Link final : public Source {
     // Whether earlier messages still wait for the network.
     bool congested() const { return full; }
     // Reading calls "pause" before it waits, and "idle" when that takes longer than
-    // this many milliseconds.
+    // this many milliseconds. It calls "drained" when nothing is congested any more.
     int patience = -1;
-    std::function<void()> pause, idle;
+    std::function<void()> pause, idle, drained;
     Socket& raw() { return socket; }
     std::uint64_t received() const { return bytesIn; }
     std::uint64_t transmitted() const { return bytesOut; }

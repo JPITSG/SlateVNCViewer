@@ -183,6 +183,7 @@ void Client::stream(Packet& out, bool on) {
 void Client::loop() {
     decoder->arrived = [this](const Rect& r) { changed(r); };
     link->pause = [this] { prepare(); };
+    link->drained = [this] { settlePointer(); };
     link->idle = [this] {
         changed({});
         timers();
@@ -585,36 +586,28 @@ void Client::copy(const std::string& text) {
     link->write(out);
 }
 
-bool Client::pointer(int x, int y, unsigned mask) {
-    if (!active || settings.viewOnly) return true;
-    Packet out;
-    {
-        std::lock_guard lock(guard);
-        const bool moved = mask == buttons;
-        pointerX = std::clamp(x, 0, 65535);
-        pointerY = std::clamp(y, 0, 65535);
-        // Only the latest position matters while the network is behind.
-        pointerWaits = moved && link->congested();
-        if (pointerWaits) return false;
-        buttons = mask;
-        const bool extra = moreButtons && mask >> 7;
-        out.u8(5).u8((mask & 127) | (extra ? 128 : 0)).u16(unsigned(pointerX)).u16(unsigned(pointerY));
-        if (extra) out.u8(mask >> 7);
-        link->write(out);
-    }
-    return true;
+void Client::pointer(int x, int y, unsigned mask) {
+    if (!active || settings.viewOnly) return;
+    std::lock_guard lock(guard);
+    pointerX = std::clamp(x, 0, 65535);
+    pointerY = std::clamp(y, 0, 65535);
+    // Only the latest position matters while the network is behind.
+    pointerWaits = mask == buttons && link->congested();
+    buttons = mask;
+    if (!pointerWaits) sendPointer();
 }
-bool Client::settlePointer() {
-    int x, y;
-    unsigned mask;
-    {
-        std::lock_guard lock(guard);
-        if (!pointerWaits) return true;
-        x = pointerX;
-        y = pointerY;
-        mask = buttons;
-    }
-    return pointer(x, y, mask);
+// The network caught up, so the position that waited can leave.
+void Client::settlePointer() {
+    std::lock_guard lock(guard);
+    if (std::exchange(pointerWaits, false)) sendPointer();
+}
+// Needs the lock, so the positions leave in turn.
+void Client::sendPointer() {
+    const bool extra = moreButtons && buttons >> 7;
+    Packet out;
+    out.u8(5).u8((buttons & 127) | (extra ? 128 : 0)).u16(unsigned(pointerX)).u16(unsigned(pointerY));
+    if (extra) out.u8(buttons >> 7);
+    link->write(out);
 }
 void Client::key(bool down, std::uint32_t keysym, std::uint32_t scanCode) {
     if (!active || settings.viewOnly) return;

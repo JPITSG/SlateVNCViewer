@@ -83,7 +83,7 @@ class Client {
     std::string outgoing; // Text that the server may ask for.
     unsigned buttons = 0;
     int pointerX = 0, pointerY = 0;
-    bool pointerWaits = false;
+    bool pointerWaits = false; // For the network, which is behind.
     Quality quality{};
     std::int32_t preferred = -1;
 
@@ -119,6 +119,8 @@ class Client {
     void extendedText(std::uint32_t size);
     void provideText(Packet&, const std::string&);
     void ping();
+    void settlePointer();
+    void sendPointer();
 
   public:
     Client(Viewer&, Settings);
@@ -131,9 +133,7 @@ class Client {
     const Settings& options() const { return settings; } // Holds the login that worked.
 
     // Buttons are a bit each: left, middle, right, wheel up, down, left, right, back, forward.
-    // Returns false if a movement has to wait until settlePointer().
-    bool pointer(int x, int y, unsigned buttons);
-    bool settlePointer();
+    void pointer(int x, int y, unsigned buttons);
     void key(bool down, std::uint32_t keysym, std::uint32_t scanCode);
     int serverLocks() const { return locks; }
     bool usesScanCodes() const { return scanCodes; }

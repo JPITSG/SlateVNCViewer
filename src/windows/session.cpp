@@ -163,16 +163,7 @@ class SessionWindow final : public Shell, Viewer {
         endEvent,
         surfaceEvent
     };
-    enum : UINT_PTR {
-        tickTimer = 1,
-        spinTimer,
-        followTimer,
-        panTimer,
-        settleTimer,
-        barTimer,
-        typeTimer,
-        hintTimer
-    };
+    enum : UINT_PTR { tickTimer = 1, spinTimer, followTimer, panTimer, barTimer, typeTimer, hintTimer };
 
     // The controls at the top of a full screen, or the numbers about the connection.
     class Overlay final : public Shell {
@@ -1409,7 +1400,7 @@ class SessionWindow final : public Shell, Viewer {
         buttons = now;
         movedAt = GetTickCount64();
         if (profile.viewOnly) return;
-        if (!client->pointer(lastX, lastY, now)) SetTimer(hwnd, settleTimer, USER_TIMER_MINIMUM, nullptr);
+        client->pointer(lastX, lastY, now);
     }
     void moved(int x, int y) {
         const auto [rx, ry] = remote(x, y);
@@ -1585,7 +1576,6 @@ class SessionWindow final : public Shell, Viewer {
                 followSize();
             }
             if (wp == panTimer) keepPanning();
-            if (wp == settleTimer && (!client || client->settlePointer())) KillTimer(hwnd, settleTimer);
             if (wp == barTimer) watchBar();
             if (wp == typeTimer) {
                 // In small portions, so a slow server does not lose any.

@@ -713,6 +713,19 @@ def buttons(p):
 
 
 @check()
+def pointer_behind_a_busy_line(p):
+    p.open()
+    for _ in range(8):  # More than the buffers of both sides hold.
+        p.say("copy " + "x" * 1000000)
+    for i in range(1, 30):
+        p.say(f"move {i} {2 * i} 0")
+    p.say("wait 50")
+    p.expect("^waited")
+    # Only the last position leaves, as soon as there is room.
+    assert p.until(5) == (0, 29, 58, 0)
+
+
+@check()
 def keys(p):
     p.open()
     p.say("key 97")

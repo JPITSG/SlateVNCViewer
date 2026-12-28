@@ -193,14 +193,20 @@ int Link::receive(Byte* to, size_t max) {
     if (n > 0) bytesIn += std::uint64_t(n);
     return n;
 }
-// Sends what waits and then sleeps until something happens.
-void Link::pump(int timeout) {
-    bool sending;
+// Sends what did not fit before. Returns whether some of it still has to wait.
+bool Link::catchUp() {
+    if (!full) return false;
     {
         std::lock_guard lock(guard);
         flush();
-        sending = !out.empty();
+        if (full) return true;
     }
+    if (drained) drained();
+    return false;
+}
+// Sleeps until something happens.
+void Link::pump(int timeout) {
+    const bool sending = catchUp();
     if (stopping) throw Closed("Disconnected");
     if (pause) pause();
     if (!socket.wait(sending, timeout) && idle) idle();
@@ -208,6 +214,8 @@ void Link::pump(int timeout) {
 size_t Link::read(Byte* to, size_t max) {
     for (;;) {
         if (stopping) throw Closed("Disconnected");
+        // Also while there always is more to read, or input would wait for a break.
+        catchUp();
         const int n = receive(to, max);
         if (n > 0) return size_t(n);
         if (n == 0) throw Closed("The server closed the connection");
