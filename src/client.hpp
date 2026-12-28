@@ -1,4 +1,5 @@
 #pragma once
+#include "damage.hpp"
 #include "decoder.hpp"
 #include "security.hpp"
 #include <chrono>

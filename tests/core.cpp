@@ -82,22 +82,39 @@ static void testPixels() {
 
 static void testDamage() {
     std::mt19937 random(3);
-    for (int round = 0; round < 40; ++round) {
-        std::vector<char> want(200 * 200);
-        Damage damage;
-        for (int i = 0; i < 90; ++i) {
-            const Rect r{int(random() % 180), int(random() % 180), 1 + int(random() % 20),
-                         1 + int(random() % 20)};
+    Damage damage;
+    for (int round = 0; round < 300; ++round) {
+        // Up to the edges of a screen that is wider than one word of the grid.
+        const int width = 5000, height = 300, count = round % 3 ? 200 : 20;
+        const int w = round % 2 ? 200 : 30, h = round % 5 ? 12 : 120;
+        std::vector<char> want(size_t(width * height));
+        std::int64_t area = 0;
+        for (int i = 0; i < count; ++i) {
+            Rect r{0, 0, 1 + int(random() % unsigned(w)), 1 + int(random() % unsigned(h))};
+            r.x = int(random() % unsigned(width - r.w + 1));
+            r.y = int(random() % unsigned(height - r.h + 1));
             damage.add(r);
+            area += (r.w + 2 * 64) * (r.h + 2 * 16) + 4096; // Whole cells and a gap.
             for (int y = r.y; y < r.bottom(); ++y)
-                std::fill_n(&want[size_t(y * 200 + r.x)], r.w, 1);
+                std::fill_n(&want[size_t(y * width + r.x)], r.w, 1);
         }
-        CHECK(damage.rects().size() <= Damage::limit);
-        for (auto& r : damage.rects())
+        CHECK(!damage.empty());
+        for (auto& r : damage.rects()) {
+            area -= r.area();
+            CHECK((Rect{0, 0, width, height}.contains(r)));
             for (int y = r.y; y < r.bottom(); ++y)
-                std::fill_n(&want[size_t(y * 200 + r.x)], r.w, 0);
+                std::fill_n(&want[size_t(y * width + r.x)], r.w, 0);
+        }
         CHECK(std::count(want.begin(), want.end(), 1) == 0);
+        CHECK(area >= 0);
+        damage.clear();
+        CHECK(damage.empty() && damage.rects().empty());
     }
+    // The furthest corner that a screen can have.
+    for (int i = 0; i < 40; ++i)
+        damage.add({32766 - i * 700, 32766 - i * 700, 1, 1});
+    CHECK(damage.rects().size() == 40);
+    CHECK((damage.rects().back().right() == 32767 && damage.rects().back().bottom() == 32767));
 }
 
 static std::uint64_t checksum(const Framebuffer& screen) {
