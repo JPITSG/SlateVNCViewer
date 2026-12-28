@@ -254,6 +254,8 @@ class SessionWindow final : public Shell, Viewer {
     WINDOWPLACEMENT before{};
     unsigned buttons{};
     int lastX = -1, lastY = -1, wheelX{}, wheelY{}, spin{}, retries{}, swallowed{};
+    // Whether the server says where its pointer is, and whether that is news for this window.
+    bool reported{}, located{};
     ULONGLONG movedAt{}, liveSince{}, retryAt{}, connectedAt{}, barUntil{}, blurredAt{}, sampledAt{},
         troubleAt{};
     Statistics previous;
@@ -666,7 +668,8 @@ class SessionWindow final : public Shell, Viewer {
         if (toolbar) toolbar->hide();
         if (info) info->hide();
         rate.clear();
-        surface.show({});
+        reported = located = false;
+        showPointer();
         ShowWindow(screen, SW_HIDE);
         layout();
     }
@@ -1290,6 +1293,15 @@ class SessionWindow final : public Shell, Viewer {
             update([&](Profile& p) { p.viewOnly = profile.viewOnly; });
             tell(profile.viewOnly ? L"View only" : L"Keyboard and mouse are on");
             showCursor();
+            if (profile.viewOnly && reported) {
+                // Not every server also reports where this window moved the pointer.
+                if (!std::exchange(located, true)) {
+                    std::lock_guard lock(talk);
+                    pointerX = std::max(lastX, 0);
+                    pointerY = std::max(lastY, 0);
+                }
+                showPointer();
+            }
             grab();
             return titled();
         case ShareClipboard:
@@ -1540,7 +1552,10 @@ class SessionWindow final : public Shell, Viewer {
         lastX = rx;
         lastY = ry;
         sendPointer(buttons);
-        surface.show({}); // The one on this PC is enough again.
+        if (!profile.viewOnly) {
+            located = false; // The one on this PC is enough again.
+            showPointer();
+        }
         pan(x, y);
     }
     // Moves a picture that is larger than the window while the pointer is at an edge.
@@ -1617,14 +1632,20 @@ class SessionWindow final : public Shell, Viewer {
     }
     // Someone else, or the server itself, moved the pointer.
     void movedElsewhere() {
+        std::unique_lock lock(talk);
+        const bool mine = (pointerX == lastX && pointerY == lastY) || GetTickCount64() - movedAt < 600;
+        lock.unlock();
+        reported = true;
+        located = profile.viewOnly || !mine;
+        showPointer();
+    }
+    void showPointer() {
         Surface::Pointer p;
-        {
+        if (located) {
             std::lock_guard lock(talk);
-            p = {shape, pointerX, pointerY};
+            // A server that draws the pointer into its picture sends an empty shape.
+            if (shape && shape->w > 0 && shape->h > 0) p = {shape, pointerX, pointerY};
         }
-        const bool mine =
-            !profile.viewOnly && ((p.x == lastX && p.y == lastY) || GetTickCount64() - movedAt < 600);
-        if (mine || !p.shape || p.shape->w <= 0 || p.shape->h <= 0) return surface.show({});
         surface.show(p);
     }
 
@@ -1678,6 +1699,7 @@ class SessionWindow final : public Shell, Viewer {
             break;
         case cursorEvent:
             showCursor();
+            showPointer();
             break;
         case pointerEvent:
             movedElsewhere();
