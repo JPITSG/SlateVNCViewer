@@ -29,6 +29,7 @@ class Keyboard {
     HWND window{};
     HHOOK hook{};
     wchar_t accent{}; // A dead key that waits for its letter.
+    wchar_t half{};   // The first part of a character that arrives in two.
     bool scanCodes{}, thirdLevel{};
     int locks = -1, corrected = -1;
     ULONGLONG correctedAt{};

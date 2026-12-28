@@ -556,6 +556,8 @@ static void testCrypto() {
 static void testKeysyms() {
     CHECK(keysym('a') == 'a' && keysym(0xe9) == 0xe9 && keysym(0x20ac) == 0x20ac && keysym(0x430) == 0x6c1);
     CHECK(keysym(0x1f600) == 0x0101f600 && keysym(8) == 0 && deadKeysym(0xb4) == 0xfe51);
+    CHECK(keysym(0xd83d) == 0 && keysym(0xdfff) == 0 && keysym(0xe000) == 0x0100e000 &&
+          keysym(0x110000) == 0);
 }
 
 // A server that stops reading. Writing never waits, and reading says so in the end.

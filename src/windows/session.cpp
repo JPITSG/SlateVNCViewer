@@ -1618,8 +1618,10 @@ class SessionWindow final : public Shell, Viewer {
             if (wp == barTimer) watchBar();
             if (wp == typeTimer) {
                 // In small portions, so a slow server does not lose any.
-                if (state == State::Live && !typing.empty()) keyboard.type(typing.substr(0, 8));
-                typing.erase(0, 8);
+                size_t n = std::min<size_t>(8, typing.size());
+                if (n && n < typing.size() && IS_HIGH_SURROGATE(typing[n - 1])) ++n; // Its other half.
+                if (state == State::Live) keyboard.type(typing.substr(0, n));
+                typing.erase(0, n);
                 if (typing.empty()) KillTimer(hwnd, typeTimer);
             }
             if (wp == hintTimer) {

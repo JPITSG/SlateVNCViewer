@@ -12,7 +12,8 @@ constexpr Pair table[]{
 };
 } // namespace
 std::uint32_t keysym(std::uint32_t c) {
-    if (c < 32 || (c >= 127 && c < 160)) return 0;
+    // Control characters and halves of a character that UTF-16 splits have no name.
+    if (c < 32 || (c >= 127 && c < 160) || (c >= 0xd800 && c < 0xe000) || c > 0x10ffff) return 0;
     if (c < 256) return c;
     const auto* it = std::lower_bound(std::begin(table), std::end(table), c,
                                       [](const Pair& p, std::uint32_t value) { return p.character < value; });

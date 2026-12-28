@@ -107,7 +107,16 @@ bool Keyboard::message(UINT msg, WPARAM wp, LPARAM lp) {
     if (msg == grabbed) return key(vk, UINT(lp & 0xff), lp & 0x100, !(lp & 0x200), lp & 0x400);
     if (msg == WM_CHAR) {
         // From an on-screen keyboard or a program that types text.
-        if (wp >= 32) tap(keysym(std::uint32_t(wp)));
+        const auto c = wchar_t(wp);
+        const wchar_t first = std::exchange(half, 0);
+        if (IS_HIGH_SURROGATE(c))
+            half = c;
+        else if (first)
+            type({first, c});
+        else if (c == L'\b' || c == 27)
+            tap(c == 27 ? key::Escape : key::BackSpace);
+        else
+            type(Text(1, c == L'\r' ? L'\n' : c));
         return true;
     }
     const bool down = msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN;
