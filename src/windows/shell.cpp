@@ -1,5 +1,6 @@
 #include "shell.hpp"
 #include <dwmapi.h>
+#include <shellapi.h>
 #include <windowsx.h>
 #include <atomic>
 #include <set>
@@ -49,6 +50,25 @@ RECT workArea(HMONITOR monitor) {
     info.cbSize = sizeof(info);
     GetMonitorInfoW(monitor, &info);
     return info.rcWork;
+}
+// Windows takes a window that covers a whole display for a full screen, and then a taskbar that
+// hides itself does not come up anymore. So a maximized window leaves out its edge.
+void spareTaskbar(const RECT& window, RECT& inside) {
+    APPBARDATA bar{};
+    bar.cbSize = sizeof(bar);
+    if (!(SHAppBarMessage(ABM_GETSTATE, &bar) & ABS_AUTOHIDE)) return;
+    MONITORINFO info{};
+    info.cbSize = sizeof(info);
+    GetMonitorInfoW(MonitorFromRect(&window, MONITOR_DEFAULTTONEAREST), &info);
+    const auto taken = [&](UINT edge) {
+        bar.uEdge = edge;
+        bar.rc = info.rcMonitor;
+        return SHAppBarMessage(ABM_GETAUTOHIDEBAREX, &bar) ? 2 : 0;
+    };
+    inside.left += taken(ABE_LEFT);
+    inside.top += taken(ABE_TOP);
+    inside.right -= taken(ABE_RIGHT);
+    inside.bottom -= taken(ABE_BOTTOM);
 }
 // Shows one line below a control.
 class Tip final : public Shell {
@@ -456,7 +476,11 @@ LRESULT Shell::handle(UINT msg, WPARAM wp, LPARAM lp) {
         auto* r = wp ? &reinterpret_cast<NCCALCSIZE_PARAMS*>(lp)->rgrc[0] : reinterpret_cast<RECT*>(lp);
         RECT original = *r;
         auto result = DefWindowProcW(hwnd, msg, wp, lp);
-        r->top = original.top + (IsZoomed(hwnd) ? r->left - original.left : 0);
+        r->top = original.top;
+        if (IsZoomed(hwnd)) {
+            r->top += r->left - original.left;
+            spareTaskbar(original, *r);
+        }
         return result;
     }
     case WM_NCHITTEST: {
