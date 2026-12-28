@@ -152,8 +152,8 @@ class SessionWindow final : public Shell, Viewer {
     };
     enum : UINT {
         promptEvent = WM_APP + 40,
-        firstEvent,
         sizeEvent,
+        firstEvent,
         cursorEvent,
         pointerEvent,
         clipboardEvent,
@@ -164,7 +164,16 @@ class SessionWindow final : public Shell, Viewer {
         surfaceEvent,
         pictureEvent
     };
-    enum : UINT_PTR { tickTimer = 1, spinTimer, followTimer, panTimer, barTimer, typeTimer, hintTimer };
+    enum : UINT_PTR {
+        tickTimer = 1,
+        spinTimer,
+        followTimer,
+        panTimer,
+        barTimer,
+        typeTimer,
+        hintTimer,
+        restTimer
+    };
 
     // The controls at the top of a full screen, or the numbers about the connection.
     class Overlay final : public Shell {
@@ -200,7 +209,7 @@ class SessionWindow final : public Shell, Viewer {
     std::shared_ptr<Client> client;
     std::thread network;
     std::atomic<bool> finished{true}, leaving{};
-    Surface surface{[this] { PostMessageW(hwnd, surfaceEvent, 0, 0); }};
+    Surface surface{[this] { tell(surfaceEvent); }};
     Keyboard keyboard{[this](bool down, std::uint32_t name, std::uint32_t code) {
         if (client && !profile.viewOnly) client->key(down, name, code);
     }};
@@ -223,6 +232,8 @@ class SessionWindow final : public Shell, Viewer {
     bool denied{}, tooMany{};
     std::string ending;
     std::atomic<bool> established{}, first{};
+    std::atomic<unsigned> told{}; // The events in the queue of the window, one bit for each kind.
+    ULONGLONG rangAt{};
 
     // Reads, packs and writes pictures, so that mouse and keyboard do not wait for it.
     std::thread camera;
@@ -237,7 +248,7 @@ class SessionWindow final : public Shell, Viewer {
     State state = State::Connecting;
     Text problem, hint, rate;
     Tone rateTone = Tone::Normal;
-    bool full{}, busy{}, shown{}, fitted{}, revealed{}, remember{}, outdated{}, gpu = true;
+    bool full{}, busy{}, shown{}, fitted{}, revealed{}, remember{}, outdated{}, resting{}, gpu = true;
     WINDOWPLACEMENT before{};
     unsigned buttons{};
     int lastX = -1, lastY = -1, wheelX{}, wheelY{}, spin{}, retries{}, swallowed{};
@@ -249,6 +260,13 @@ class SessionWindow final : public Shell, Viewer {
     double cursorScale{};
     DWORD clipboardSeen{}, clipboardMine{}; // Its last state, and the last one that this window made.
     Text typing;
+
+    // Wakes the window, which then looks at the newest state. So one message of each kind is enough
+    // until it gets there. More would come before mouse and keyboard, and could fill the queue.
+    void tell(UINT event) {
+        const unsigned bit = 1u << (event - promptEvent);
+        if (!(told.fetch_or(bit) & bit) && !PostMessageW(hwnd, event, 0, 0)) told &= ~bit;
+    }
 
     // --- Called from the network thread ---
     void connected(const Session& s, const std::string& name) override {
@@ -262,7 +280,7 @@ class SessionWindow final : public Shell, Viewer {
             std::lock_guard lock(talk);
             remoteName = name;
         }
-        PostMessageW(hwnd, nameEvent, 0, 0);
+        tell(nameEvent);
     }
     void resized(int w, int h) override {
         surface.resize(w, h);
@@ -272,11 +290,11 @@ class SessionWindow final : public Shell, Viewer {
             remoteH = h;
         }
         arrange();
-        PostMessageW(hwnd, sizeEvent, 0, 0);
+        tell(sizeEvent);
     }
     void updated(const Framebuffer& f, std::span<const Rect> changed) override {
         surface.update(f, changed);
-        if (!first.exchange(true)) PostMessageW(hwnd, firstEvent, 0, 0);
+        if (!first.exchange(true)) tell(firstEvent);
     }
     void prepared(const Framebuffer& f, std::span<const Rect> changed) override {
         surface.prepare(f, changed);
@@ -287,7 +305,7 @@ class SessionWindow final : public Shell, Viewer {
             std::lock_guard lock(talk);
             shape = std::move(next);
         }
-        PostMessageW(hwnd, cursorEvent, 0, 0);
+        tell(cursorEvent);
     }
     void pointerMoved(int x, int y) override {
         {
@@ -295,7 +313,7 @@ class SessionWindow final : public Shell, Viewer {
             pointerX = x;
             pointerY = y;
         }
-        PostMessageW(hwnd, pointerEvent, 0, 0);
+        tell(pointerEvent);
     }
     void copied(const std::string& text) override {
         {
@@ -303,10 +321,16 @@ class SessionWindow final : public Shell, Viewer {
             copiedText = text;
             copiedAt = GetClipboardSequenceNumber();
         }
-        PostMessageW(hwnd, clipboardEvent, 0, 0);
+        tell(clipboardEvent);
     }
-    void bell() override { PostMessageW(hwnd, bellEvent, 0, 0); }
-    void abilities() override { PostMessageW(hwnd, abilityEvent, 0, 0); }
+    void bell() override {
+        // A program that rings without a pause must not hold up anything else.
+        const auto now = GetTickCount64();
+        if (now - rangAt < 100) return;
+        rangAt = now;
+        tell(bellEvent);
+    }
+    void abilities() override { tell(abilityEvent); }
     void log(const std::string& text) override { note(widen(text)); }
     bool credentials(Credentials& c, bool user, bool password) override {
         std::unique_lock lock(talk);
@@ -348,7 +372,7 @@ class SessionWindow final : public Shell, Viewer {
         question = kind;
         prompting = true;
         const auto since = GetTickCount64();
-        PostMessageW(hwnd, promptEvent, 0, 0);
+        tell(promptEvent);
         answered.wait(lock, [this] { return answer != Answer::None || leaving; });
         prompting = false;
         // The server may have given up meanwhile.
@@ -382,7 +406,7 @@ class SessionWindow final : public Shell, Viewer {
             ending = why;
         }
         finished = true;
-        PostMessageW(hwnd, endEvent, 0, 0);
+        tell(endEvent);
     }
 
     // --- Called from both threads ---
@@ -1603,45 +1627,46 @@ class SessionWindow final : public Shell, Viewer {
         if (info && info->visible()) info->redraw();
     }
 
-    LRESULT handle(UINT msg, WPARAM wp, LPARAM lp) override {
-        switch (msg) {
+    // What the network thread told this window.
+    void hear(UINT event) {
+        const unsigned bit = 1u << (event - promptEvent);
+        if (resting || !(told & bit)) return;
+        told &= ~bit;
+        switch (event) {
         case promptEvent:
             if (prompting && state != question) {
                 if (question == State::SignIn) problem.clear();
                 change(question);
             }
-            return 0;
-        case firstEvent:
-            goLive();
-            return 0;
+            break;
         case sizeEvent:
             if (state == State::Connecting) fitWindow();
             layout();
-            return 0;
+            break;
+        case firstEvent:
+            goLive();
+            break;
         case cursorEvent:
             showCursor();
-            return 0;
+            break;
         case pointerEvent:
             movedElsewhere();
-            return 0;
+            break;
         case clipboardEvent:
             receiveClipboard();
-            return 0;
+            break;
         case bellEvent:
             MessageBeep(MB_OK);
-            return 0;
+            break;
         case nameEvent:
             titled();
-            return 0;
+            break;
         case abilityEvent:
             followSize();
-            return 0;
+            break;
         case endEvent:
             ended();
-            return 0;
-        case pictureEvent:
-            pictureTaken(HBITMAP(wp), reinterpret_cast<const wchar_t*>(lp));
-            return 0;
+            break;
         case surfaceEvent: {
             // A graphics card can lose everything, for example when it gets a new driver. That is
             // worth another start. If it did not work at all or fails again soon, GDI takes over.
@@ -1649,8 +1674,24 @@ class SessionWindow final : public Shell, Viewer {
             gpu = surface.accelerated() && now - std::exchange(troubleAt, now) > 30000;
             note(gpu ? L"The graphics card starts again" : L"Drawing without the graphics card");
             replaceScreen();
+            break;
+        }
+        }
+        // Windows hands out these messages before input, and timers after it. So if some input
+        // waits, it comes first now, even if the server never pauses.
+        if (HIWORD(GetQueueStatus(QS_MOUSE | QS_KEY)))
+            resting = SetTimer(hwnd, restTimer, USER_TIMER_MINIMUM, nullptr);
+    }
+
+    LRESULT handle(UINT msg, WPARAM wp, LPARAM lp) override {
+        if (msg >= promptEvent && msg < pictureEvent) {
+            hear(msg);
             return 0;
         }
+        switch (msg) {
+        case pictureEvent:
+            pictureTaken(HBITMAP(wp), reinterpret_cast<const wchar_t*>(lp));
+            return 0;
         case WM_TIMER:
             if (wp == tickTimer) tick();
             if (wp == spinTimer) {
@@ -1670,6 +1711,12 @@ class SessionWindow final : public Shell, Viewer {
                 if (state == State::Live) keyboard.type(typing.substr(0, n));
                 typing.erase(0, n);
                 if (typing.empty()) KillTimer(hwnd, typeTimer);
+            }
+            if (wp == restTimer) {
+                KillTimer(hwnd, restTimer);
+                resting = false;
+                for (UINT event = promptEvent; event < pictureEvent; ++event)
+                    hear(event);
             }
             if (wp == hintTimer) {
                 KillTimer(hwnd, hintTimer);
