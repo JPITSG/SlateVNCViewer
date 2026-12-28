@@ -18,7 +18,8 @@ class Keyboard {
     bool early(const MSG&);
     // Passes on the Windows key, Alt+Tab and the like as well, or no longer without a window.
     void grab(HWND);
-    void release();                                           // Every key that is still down.
+    bool typesWithAltGr(UINT vk) const; // Whether AltGr is down and turns this key into a character.
+    void release();                     // Every key that is still down.
     void press(std::initializer_list<std::uint32_t> keysyms); // Together.
     void type(const Text&);
     // Whether the server takes scan codes, and which lock keys are on there or -1.

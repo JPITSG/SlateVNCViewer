@@ -1293,7 +1293,8 @@ class SessionWindow final : public Shell, Viewer {
     // Shortcuts for this window. Everything else goes to the server.
     bool shortcut(UINT vk) {
         const auto held = [](int k) { return GetKeyState(k) < 0; };
-        if (!held(VK_CONTROL) || !held(VK_MENU)) return false;
+        // AltGr is Ctrl+Alt for Windows, and with Shift it types letters such as Ś or Í.
+        if (!held(VK_CONTROL) || !held(VK_MENU) || keyboard.typesWithAltGr(vk)) return false;
         int id = 0;
         if (held(VK_SHIFT))
             id = vk == 'F'   ? FullButton

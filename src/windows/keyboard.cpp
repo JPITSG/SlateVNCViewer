@@ -222,6 +222,10 @@ bool Keyboard::hasAltGr() {
     }
     return altGr;
 }
+bool Keyboard::typesWithAltGr(UINT vk) const {
+    wchar_t text[8]{};
+    return thirdLevel && characters(vk, 0, pressed(VK_SHIFT), true, text);
+}
 std::uint32_t Keyboard::translate(UINT vk, UINT scan, bool extended) {
     if (vk == VK_SHIFT) return scan == 0x36 ? key::RightShift : key::LeftShift;
     if (vk >= VK_F1 && vk <= VK_F24) return key::F1 + (vk - VK_F1);

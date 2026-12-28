@@ -63,6 +63,8 @@ Each key is sent as a symbol in your keyboard layout. If the server supports it,
 | Ctrl+Alt+Shift+M | Minimize |
 | Ctrl+Alt+Shift+D | Disconnect |
 
+On a keyboard with AltGr, a character that AltGr types always goes to the server, such as Ś on a Polish one. Press the left Ctrl and Alt keys for the shortcut with that letter.
+
 Windows keeps Ctrl+Alt+Del and Win+L for itself. No program can send those from the keyboard.
 
 ## Picture
