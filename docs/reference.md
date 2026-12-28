@@ -87,7 +87,7 @@ At 100 %, every remote pixel is one pixel on your display. Smaller sizes average
 | Pointer | Cursor, Cursor with alpha, X cursor and VMware cursor, and PointerPos |
 | Size | DesktopSize and ExtendedDesktopSize, including requests to change it |
 | Input | Keysyms, Unicode keysyms, QEMU key codes, LED state, vertical and horizontal wheel, and extra mouse buttons |
-| Text | Latin-1 clipboard and the extended clipboard with Unicode. Messages of more than 1 MB are not sent, because common servers would end the session |
+| Text | Latin-1 clipboard and the extended clipboard with Unicode. Messages of more than 1 MB are not sent, because common servers would end the session. Text of more than 16 MB from a server is skipped |
 | Other | Bell, desktop name and xvp power control |
 
 Not included: file transfer, audio, clipboard images, H.264 and TightPNG, tunnels, SASL and MSLogon I, and WebSocket gateways. The screen may have up to 32,767 pixels on each side. When the graphics card draws, its own limit applies, which usually is 16,384.

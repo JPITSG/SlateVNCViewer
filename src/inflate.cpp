@@ -55,8 +55,7 @@ size_t Inflater::all(View in, Bytes& out, size_t limit) {
     for (size_t used = 0;;) {
         const size_t room = out.size() - used, n = expand(out.data() + used, room);
         used += n;
-        if (n < room) return used;
-        if (used >= limit) throw Violation("The server sent too much compressed data");
+        if (n < room || used > limit) return used;
         out.resize(out.size() * 2);
     }
 }

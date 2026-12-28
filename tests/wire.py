@@ -1210,6 +1210,29 @@ def unicode_clipboard(p):
 
 
 @check()
+def texts_that_are_too_long(p):
+    p.open()
+    p.send(struct.pack(">B3xiII", 3, -8, 0x1F000001, 0))
+    p.until(6)
+
+    def provide(text):  # Repetitive text arrives a thousand times smaller.
+        body = struct.pack(">I", 1 << 28 | 1) + zlib.compress(struct.pack(">I", len(text)) + text, 9)
+        p.send(struct.pack(">B3xi", 3, -len(body)) + body)
+
+    most = 16 << 20
+    for size in (3 << 20, most):
+        provide((b"0123456789abcdef" * (size // 16 + 1))[:size] + b"\0")
+        assert len(p.expect("^clipboard 0123456789abcdef")) == size + len("clipboard ")
+    # The session goes on without the ones that are longer.
+    provide(b"x" * (most + 1) + b"\0")
+    p.expect("^log The text on the server's clipboard is too long$")
+    p.send(struct.pack(">B3xi", 3, most + 1) + b"x" * (most + 1))
+    p.expect("^log The text on the server's clipboard is too long$")
+    p.send(struct.pack(">B3xi", 3, 5) + b"short")
+    p.expect("^clipboard short$")
+
+
+@check()
 def other_messages(p):
     p.open()
     p.send(struct.pack(">BxHH", 1, 0, 2) + bytes(12))  # A palette nobody asked for.

@@ -529,14 +529,18 @@ void Client::serverText() {
     in->skip(3);
     const std::int32_t size = in->s32();
     if (size < 0) return extendedText(std::uint32_t(-std::int64_t(size)));
-    if (size_t(size) > maxText || !settings.clipboard) return in->skip(size_t(size));
+    if (size_t(size) > maxText || !settings.clipboard) return skipText(size_t(size));
     viewer.copied(latinToUtf8(in->text(size_t(size))));
+}
+void Client::skipText(size_t size) {
+    in->skip(size);
+    if (settings.clipboard) viewer.log("The text on the server's clipboard is too long");
 }
 void Client::extendedText(std::uint32_t size) {
     if (size < 4) throw Violation("The server sent a damaged clipboard");
     const std::uint32_t flags = in->u32();
     size -= 4;
-    if (size > maxText) return in->skip(size);
+    if (size > maxText) return skipText(size);
     Bytes data;
     in->read(data, size);
     if (!settings.clipboard) return;
@@ -562,7 +566,9 @@ void Client::extendedText(std::uint32_t size) {
             viewer.log("The text on the clipboard is too long for the server");
     } else if (flags & clipProvide && flags & textFormat) {
         Bytes text;
-        const size_t used = Inflater().all(data, text, maxText);
+        const size_t most = maxText + 5; // With its length and the zero at the end.
+        const size_t used = Inflater().all(data, text, most);
+        if (used > most) return skipText(0);
         if (used < 4) throw Violation("The server sent a damaged clipboard");
         const size_t length = std::min<size_t>(number(text), used - 4);
         std::string s(text.begin() + 4, text.begin() + 4 + std::ptrdiff_t(length));

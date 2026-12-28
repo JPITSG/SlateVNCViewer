@@ -463,6 +463,7 @@ void Decoder::run(Job& job, Tools& tools, bool shared) {
     if (job.kind == Job::Tiles) {
         const size_t limit = size_t(r.area()) * 6 + 64 * 1024;
         const size_t size = streams[zrleStream].all(job.data, tools.scratch, limit);
+        if (size > limit) throw Violation("The server sent too much compressed data");
         if (shared) release(job);
         Cursor cursor({tools.scratch.data(), size});
         for (Mosaic mosaic(screen, pixels, r, 64, false); mosaic.more();)

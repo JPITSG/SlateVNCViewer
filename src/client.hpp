@@ -117,6 +117,7 @@ class Client {
     void vmwareCursor(const Rect&);
     void fence();
     void serverText();
+    void skipText(size_t size); // It is too long, or nobody wants it.
     void extendedText(std::uint32_t size);
     bool provideText(Packet&, const std::string&); // False if it is too long.
     void ping();

@@ -22,8 +22,8 @@ class Inflater {
     void rest();
     // Expands input to exactly this many bytes and consumes all of the input.
     void exact(View in, Byte* out, size_t size);
-    // Expands everything that the input holds, up to the limit. Returns how many
-    // bytes that is. The buffer only ever grows, so nothing gets cleared twice.
+    // Expands everything that the input holds. Returns how many bytes that is, or stops at some
+    // number above the limit. The buffer only ever grows, so nothing gets cleared twice.
     size_t all(View in, Bytes& out, size_t limit);
 };
 Bytes deflate(View in); // A complete stream of its own.
