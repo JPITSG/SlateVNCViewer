@@ -37,7 +37,12 @@ class Keyboard {
     bool scanCodes{}, thirdLevel{};
     int locks = -1, corrected = -1;
     ULONGLONG correctedAt{};
+    DWORD controlAt{}; // When the left Ctrl key went down.
+    bool simulated{};  // Windows pressed that key itself, as a part of AltGr.
+    HKL layout{};
+    bool altGr{}; // Whether that layout has this key.
     bool key(UINT vk, UINT scan, bool extended, bool down, bool repeated);
+    bool hasAltGr();
     std::uint32_t translate(UINT vk, UINT scan, bool extended);
     std::uint32_t character(UINT vk, UINT scan);
     void tap(std::uint32_t keysym, std::uint32_t scan = 0);

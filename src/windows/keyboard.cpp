@@ -97,6 +97,15 @@ std::uint32_t scanCode(UINT vk, UINT scan, bool extended) {
     if (vk == VK_SHIFT) extended = false;
     return scan ? (scan & 0x7f) | (extended ? 0x80 : 0) : 0;
 }
+// What a key types. A dead key returns -1, a key with nothing at this level 0.
+int characters(UINT vk, UINT scan, bool shift, bool third, wchar_t (&out)[8]) {
+    BYTE state[256]{};
+    if (shift) state[VK_SHIFT] = 0x80;
+    if (third) state[VK_CONTROL] = state[VK_LCONTROL] = state[VK_MENU] = state[VK_RMENU] = 0x80;
+    if (GetKeyState(VK_CAPITAL) & 1) state[VK_CAPITAL] = 1;
+    // The flag keeps Windows from remembering dead keys itself.
+    return ToUnicodeEx(vk, scan, state, out, 8, 4, GetKeyboardLayout(0));
+}
 int localLocks() {
     return (GetKeyState(VK_NUMLOCK) & 1 ? 2 : 0) | (GetKeyState(VK_CAPITAL) & 1 ? 4 : 0);
 }
@@ -172,6 +181,7 @@ bool Keyboard::key(UINT vk, UINT scan, bool extended, bool down, bool repeated) 
     }
     if (vk == VK_CONTROL && !extended) {
         // AltGr arrives as Ctrl and Alt at the same moment. The server only gets AltGr.
+        if (thirdLevel || simulated) return true;
         MSG next{};
         if (PeekMessageW(&next, nullptr, WM_KEYFIRST, WM_KEYLAST, PM_NOREMOVE) && next.wParam == VK_MENU &&
             next.lParam & 1 << 24 && (next.message == WM_KEYDOWN || next.message == WM_SYSKEYDOWN) &&
@@ -179,6 +189,16 @@ bool Keyboard::key(UINT vk, UINT scan, bool extended, bool down, bool repeated) 
             thirdLevel = true;
             return true;
         }
+        controlAt = DWORD(GetMessageTime());
+    }
+    if (vk == VK_MENU && extended && !thirdLevel && (std::exchange(simulated, false) || hasAltGr())) {
+        // If some program hooks the keyboard, Alt can come after its Ctrl has left already.
+        if (auto control = held.find(0x1d);
+            control != held.end() && DWORD(GetMessageTime()) - controlAt < 50) {
+            send(false, control->second, control->first);
+            held.erase(control);
+        }
+        thirdLevel = true;
     }
     std::uint32_t name = translate(vk, scan, extended);
     if (vk == VK_MENU && extended && thirdLevel) name = key::Level3Shift;
@@ -191,6 +211,17 @@ bool Keyboard::key(UINT vk, UINT scan, bool extended, bool down, bool repeated) 
     return true;
 }
 
+bool Keyboard::hasAltGr() {
+    if (const HKL now = GetKeyboardLayout(0); layout != now) {
+        layout = now;
+        altGr = false;
+        wchar_t text[8]{};
+        // Letters, digits and signs.
+        for (UINT vk = '0'; vk <= VK_OEM_102 && !altGr; ++vk)
+            if (vk <= 'Z' || vk >= VK_OEM_1) altGr = characters(vk, 0, false, true, text) != 0;
+    }
+    return altGr;
+}
 std::uint32_t Keyboard::translate(UINT vk, UINT scan, bool extended) {
     if (vk == VK_SHIFT) return scan == 0x36 ? key::RightShift : key::LeftShift;
     if (vk >= VK_F1 && vk <= VK_F24) return key::F1 + (vk - VK_F1);
@@ -209,21 +240,12 @@ std::uint32_t Keyboard::translate(UINT vk, UINT scan, bool extended) {
 }
 
 std::uint32_t Keyboard::character(UINT vk, UINT scan) {
-    const HKL layout = GetKeyboardLayout(0);
-    const auto ask = [&](bool shift, bool third, wchar_t(&out)[8]) {
-        BYTE state[256]{};
-        if (shift) state[VK_SHIFT] = 0x80;
-        if (third) state[VK_CONTROL] = state[VK_LCONTROL] = state[VK_MENU] = state[VK_RMENU] = 0x80;
-        if (GetKeyState(VK_CAPITAL) & 1) state[VK_CAPITAL] = 1;
-        // The flag keeps Windows from remembering dead keys itself.
-        return ToUnicodeEx(vk, scan, state, out, 8, 4, layout);
-    };
     wchar_t text[8]{};
     const bool shift = pressed(VK_SHIFT);
-    int n = ask(shift, thirdLevel, text);
+    int n = characters(vk, scan, shift, thirdLevel, text);
     // Leave a level out if it has nothing there, so a shortcut still arrives as its letter.
-    if (!n && thirdLevel) n = ask(shift, false, text);
-    if (!n && shift) n = ask(false, false, text);
+    if (!n && thirdLevel) n = characters(vk, scan, shift, false, text);
+    if (!n && shift) n = characters(vk, scan, false, false, text);
     if (!n) return 0;
     if (n < 0) {
         const wchar_t dead = text[0];
@@ -259,7 +281,7 @@ void Keyboard::release() {
         if (name) send(false, name, code < 0x200 ? (code & 0x7f) | (code & 0x100 ? 0x80 : 0) : 0);
     held.clear();
     accent = 0;
-    thirdLevel = false;
+    thirdLevel = simulated = false;
 }
 void Keyboard::press(std::initializer_list<std::uint32_t> names) {
     release();
@@ -330,9 +352,12 @@ bool Keyboard::take(const KBDLLHOOKSTRUCT& k, bool down) {
 }
 LRESULT CALLBACK Keyboard::filter(int code, WPARAM wp, LPARAM lp) {
     const bool mine = code == HC_ACTION && listener && GetForegroundWindow() == listener->window;
-    if (mine &&
-        listener->take(*reinterpret_cast<KBDLLHOOKSTRUCT*>(lp), wp == WM_KEYDOWN || wp == WM_SYSKEYDOWN))
-        return 1;
+    if (mine) {
+        const auto& k = *reinterpret_cast<KBDLLHOOKSTRUCT*>(lp);
+        const bool down = wp == WM_KEYDOWN || wp == WM_SYSKEYDOWN;
+        if (listener->take(k, down)) return 1;
+        if (k.vkCode == VK_LCONTROL && down) listener->simulated = k.scanCode == 0x21d;
+    }
     const LRESULT kept = CallNextHookEx(nullptr, code, wp, lp);
     if (mine && !kept && listener) ++listener->passed;
     return kept;
