@@ -142,6 +142,7 @@ Command read(const Text& line) {
 class Controller {
     HWND hwnd{};
     Manager manager;
+    int orders = 0; // From other starts, still to be carried out.
     void obey(const Text& line) {
         const Command c = read(line);
         if (!c.problem.empty() || c.help)
@@ -178,6 +179,7 @@ class Controller {
         }
         if (msg == WM_APP && self) {
             std::unique_ptr<Text> line(reinterpret_cast<Text*>(lp));
+            --self->orders;
             self->obey(*line);
             return 0;
         }
@@ -185,8 +187,11 @@ class Controller {
             const auto& data = *reinterpret_cast<COPYDATASTRUCT*>(lp);
             if (data.cbData > 262144 || data.cbData % sizeof(wchar_t)) return FALSE;
             // The other process waits, so answer it first.
-            auto line = new Text(static_cast<wchar_t*>(data.lpData), data.cbData / sizeof(wchar_t));
-            PostMessageW(h, WM_APP, 0, LPARAM(line));
+            auto line =
+                std::make_unique<Text>(static_cast<wchar_t*>(data.lpData), data.cbData / sizeof(wchar_t));
+            if (!PostMessageW(h, WM_APP, 0, LPARAM(line.get()))) return FALSE;
+            line.release();
+            ++self->orders;
             return TRUE;
         }
         return DefWindowProcW(h, msg, wp, lp);
@@ -194,6 +199,19 @@ class Controller {
 
   public:
     static HWND find() { return FindWindowExW(HWND_MESSAGE, nullptr, controllerClass, nullptr); }
+    // Asks the app that already runs. Fails if it does not answer, for example because it ends.
+    static bool pass(HWND other, const Text& line) {
+        DWORD process{};
+        GetWindowThreadProcessId(other, &process);
+        AllowSetForegroundWindow(process);
+        Text order = line + L'\0', folder(32768, 0);
+        folder.resize(GetCurrentDirectoryW(DWORD(folder.size()), folder.data()));
+        order += folder;
+        COPYDATASTRUCT data{0, DWORD(order.size() * sizeof(wchar_t)), order.data()};
+        DWORD_PTR accepted{};
+        return SendMessageTimeoutW(other, WM_COPYDATA, 0, LPARAM(&data), SMTO_ABORTIFHUNG, 5000, &accepted) &&
+               accepted;
+    }
     int run(const Text& line) {
         WNDCLASSW cls{};
         cls.lpfnWndProc = procedure;
@@ -207,7 +225,7 @@ class Controller {
         app::watch(hwnd);
         app::record(L"Slate VNC Viewer " SLATE_VERSION);
         obey(line);
-        Shell::loop([this] { return manager.hwnd || activeSessions(); });
+        Shell::loop([this] { return manager.hwnd || activeSessions() || orders; });
         app::watch(nullptr);
         waitForSessions();
         DestroyWindow(hwnd);
@@ -227,23 +245,17 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR line, int) {
     setNight(setting(L"Dark", systemDark()) != 0);
     int result = 0;
     if (!answerSsh(result)) {
-        Handle instance(CreateMutexW(nullptr, FALSE, L"Local\\SlateVNCViewer"));
+        Handle instance;
         HWND other{};
-        if (instance && GetLastError() == ERROR_ALREADY_EXISTS)
-            for (int tries = 0; tries < 40 && !other; ++tries)
-                if (other = Controller::find(); !other) Sleep(50);
-        if (other) {
-            // The app that already runs opens another window.
-            DWORD process{};
-            GetWindowThreadProcessId(other, &process);
-            AllowSetForegroundWindow(process);
-            Text order = Text(line) + L'\0', folder(32768, 0);
-            folder.resize(GetCurrentDirectoryW(DWORD(folder.size()), folder.data()));
-            order += folder;
-            COPYDATASTRUCT data{0, DWORD(order.size() * sizeof(wchar_t)), order.data()};
-            SendMessageW(other, WM_COPYDATA, 0, LPARAM(&data));
-        } else
-            result = Controller().run(line);
+        for (int tries = 0; tries < 40; ++tries) {
+            instance = Handle(CreateMutexW(nullptr, FALSE, L"Local\\SlateVNCViewer"));
+            if (!instance || GetLastError() != ERROR_ALREADY_EXISTS) break;
+            // The other start may not have its window yet, or may be about to end.
+            if (other = Controller::find(); other) break;
+            instance.reset();
+            Sleep(50);
+        }
+        if (!other || !Controller::pass(other, line)) result = Controller().run(line);
     }
     Gdiplus::GdiplusShutdown(token);
     return result;
