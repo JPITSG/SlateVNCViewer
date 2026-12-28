@@ -64,6 +64,33 @@ template <class E> E choice(DWORD value, E last) {
 Text path(const Text& id) {
     return Text(connections) + L"\\" + id;
 }
+bool write(Profile& p) {
+    if (p.id.empty()) {
+        GUID unique{};
+        if (FAILED(CoCreateGuid(&unique))) return false;
+        wchar_t text[40]{};
+        StringFromGUID2(unique, text, 40);
+        p.id = text;
+    }
+    Registry r(path(p.id), true);
+    const std::pair<bool, DWORD> options[] = {
+        {p.viewOnly, ViewOnly},     {!p.shared, Exclusive},         {!p.clipboard, NoClipboard},
+        {p.fullScreen, FullScreen}, {p.everyDisplay, EveryDisplay}, {p.systemKeys, SystemKeys},
+        {p.follow, Follow},         {!p.reconnect, NoReconnect},    {p.maximized, Maximized}};
+    DWORD on = 0;
+    for (auto& [set, flag] : options)
+        if (set) on |= flag;
+    return r.set(L"Name", p.name) && r.set(L"Address", p.address) && r.set(L"User", p.user) &&
+           r.set(L"Gateway", p.gateway) &&
+           r.set(L"Password", REG_BINARY, p.password.data(), p.password.size()) && r.set(L"Options", on) &&
+           r.set(L"Scale", DWORD(p.scale)) && r.set(L"Encryption", DWORD(p.protection)) &&
+           r.set(L"Quality", DWORD(p.quality)) && r.set(L"Colors", DWORD(p.colors)) &&
+           r.set(L"Encoding", DWORD(p.encoding)) && r.set(L"Encrypted", DWORD(p.encrypted)) &&
+           r.set(L"Used", REG_BINARY, &p.used, sizeof(p.used)) &&
+           r.set(L"Window", REG_BINARY, &p.place, sizeof(p.place));
+}
+// The main window and the sessions change connections, each from a thread of its own.
+Mutex changing;
 } // namespace
 
 std::vector<Profile> loadProfiles() {
@@ -116,41 +143,20 @@ bool Profile::standard() const {
     return choices(*this) == choices(Profile());
 }
 bool save(Profile& p) {
-    if (p.id.empty()) {
-        GUID unique{};
-        if (FAILED(CoCreateGuid(&unique))) return false;
-        wchar_t text[40]{};
-        StringFromGUID2(unique, text, 40);
-        p.id = text;
-    }
-    Registry r(path(p.id), true);
-    const std::pair<bool, DWORD> options[] = {
-        {p.viewOnly, ViewOnly},     {!p.shared, Exclusive},         {!p.clipboard, NoClipboard},
-        {p.fullScreen, FullScreen}, {p.everyDisplay, EveryDisplay}, {p.systemKeys, SystemKeys},
-        {p.follow, Follow},         {!p.reconnect, NoReconnect},    {p.maximized, Maximized}};
-    DWORD on = 0;
-    for (auto& [set, flag] : options)
-        if (set) on |= flag;
-    return r.set(L"Name", p.name) && r.set(L"Address", p.address) && r.set(L"User", p.user) &&
-           r.set(L"Gateway", p.gateway) &&
-           r.set(L"Password", REG_BINARY, p.password.data(), p.password.size()) && r.set(L"Options", on) &&
-           r.set(L"Scale", DWORD(p.scale)) && r.set(L"Encryption", DWORD(p.protection)) &&
-           r.set(L"Quality", DWORD(p.quality)) && r.set(L"Colors", DWORD(p.colors)) &&
-           r.set(L"Encoding", DWORD(p.encoding)) && r.set(L"Encrypted", DWORD(p.encrypted)) &&
-           r.set(L"Used", REG_BINARY, &p.used, sizeof(p.used)) &&
-           r.set(L"Window", REG_BINARY, &p.place, sizeof(p.place));
+    std::lock_guard lock(changing);
+    return write(p);
 }
 bool updateProfile(const Text& id, const std::function<void(Profile&)>& edit) {
-    static Mutex guard;
-    std::lock_guard lock(guard);
+    std::lock_guard lock(changing);
     for (auto& p : loadProfiles())
         if (p.id == id) {
             edit(p);
-            return save(p);
+            return write(p);
         }
     return false;
 }
 void erase(const Profile& p) {
+    std::lock_guard lock(changing);
     if (!p.id.empty()) RegDeleteTreeW(HKEY_CURRENT_USER, path(p.id).c_str());
 }
 
