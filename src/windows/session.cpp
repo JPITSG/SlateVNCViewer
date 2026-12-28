@@ -2097,15 +2097,9 @@ bool raiseSession(const Text& id) {
             if (!id.empty() && of == id) found = h;
     }
     if (!found) return false;
-    if (IsIconic(found)) ShowWindow(found, SW_RESTORE);
     // Windows may only let it blink in the taskbar. It still is the session to use.
-    SetForegroundWindow(found);
+    toFront(found);
     return true;
-}
-void closeSessions() {
-    std::lock_guard lock(sessionsGuard);
-    for (auto& [h, of] : sessions)
-        PostMessageW(h, WM_CLOSE, 0, 0);
 }
 void waitForSessions() {
     std::unique_lock lock(sessionsGuard);

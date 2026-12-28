@@ -140,5 +140,7 @@ struct Question {
 };
 // Returns the number of the button, or -1.
 int ask(HWND owner, const Question&);
+// Brings a window to the front, or the question that it waits for.
+void toFront(HWND);
 Color toneColor(const Theme&, Tone);
 } // namespace slate

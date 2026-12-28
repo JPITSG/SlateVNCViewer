@@ -841,4 +841,9 @@ int menu(HWND owner, const RECT& anchor, bool alignRight, const std::vector<Item
 int ask(HWND owner, const Question& question) {
     return Dialog(owner, question).run();
 }
+void toFront(HWND h) {
+    HWND active = GetLastActivePopup(h); // Restoring the window can change that.
+    if (IsIconic(h)) ShowWindow(h, SW_RESTORE);
+    SetForegroundWindow(active);
+}
 } // namespace slate

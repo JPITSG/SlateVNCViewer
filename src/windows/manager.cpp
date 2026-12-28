@@ -74,8 +74,7 @@ bool readFile(const Text& path, Profile& p, Credentials& login) {
 
 bool Manager::open() {
     if (hwnd) {
-        reveal(hwnd, IsIconic(hwnd) ? SW_RESTORE : SW_SHOW, [this] { present(); });
-        SetForegroundWindow(hwnd);
+        toFront(hwnd);
         return true;
     }
     const int dpi = dpiFor(GetDesktopWindow());

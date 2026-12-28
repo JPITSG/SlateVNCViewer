@@ -11,7 +11,6 @@ int openSessions();
 bool activeSessions(); // Also those that are still closing.
 bool sessionOpen(const Text& id);
 bool raiseSession(const Text& id); // Brings the window for this saved connection to the front.
-void closeSessions();
 // What the menu for the picture quality offers, and what a choice from it changes.
 std::vector<Item> pictureChoices(const Profile&);
 bool choosePicture(Profile&, int choice);
