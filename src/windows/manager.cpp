@@ -375,9 +375,11 @@ void Manager::listen(int port) {
         listener = std::jthread([this, socket](std::stop_token stop) {
             while (!stop.stop_requested())
                 try {
-                    if (auto one = socket->accept(250))
-                        PostMessageW(hwnd, incomingEvent, 0,
-                                     LPARAM(new std::shared_ptr<Socket>(std::move(one))));
+                    if (auto one = socket->accept(250)) {
+                        // The window takes it over, unless it is gone or has too much to do.
+                        auto parcel = std::make_unique<std::shared_ptr<Socket>>(std::move(one));
+                        if (PostMessageW(hwnd, incomingEvent, 0, LPARAM(parcel.get()))) parcel.release();
+                    }
                 } catch (const std::exception&) {
                     Sleep(200);
                 }
