@@ -1,19 +1,29 @@
 # <img src="assets/slate.svg" width="36" alt=""> Slate VNC Viewer
 
-**See and use another computer with as little delay as possible.** Slate VNC Viewer is a portable VNC client for Windows 10 and 11 (x64). It belongs to [Slate VNC](https://github.com/JPITSG/SlateVNC), the server, and speaks the standard protocol, so it also connects to TigerVNC, TightVNC, RealVNC, UltraVNC, x11vnc and other servers. It is a single executable without an installer or administrator privileges.
+**See and use another computer with as little delay as possible.** Slate VNC Viewer is a portable VNC client for Windows 10 and 11 (x64). It belongs to [Slate VNC](https://github.com/JPITSG/SlateVNC), the server, and speaks the standard protocol, so it also works with TigerVNC, TightVNC, x11vnc and [other servers](#compatibility). It is a single executable without an installer or administrator privileges, free under the [MIT License](LICENSE).
 
-**[Download SlateVNCViewer.exe](dist/SlateVNCViewer.exe)** · [Current version](dist/VERSION) · [SHA-256 checksums](dist/SHA256SUMS)
+**[Download SlateVNCViewer.exe](dist/SlateVNCViewer.exe)** · [Current version](dist/VERSION) · [Previous builds](dist/) · [SHA-256 checksums](dist/SHA256SUMS)
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/dark.png">
   <img src="docs/light.png" alt="Slate VNC Viewer with three saved connections, the settings of the selected one and the activity log">
 </picture>
 
-[Light theme](docs/light.png) · [Dark theme](docs/dark.png) · [Connected session](docs/connected.png)
+## Screenshots
+
+**A session.** The title bar shows the encryption, the round trip, updates per second and bandwidth, next to the menus for keys, view, picture and screenshots.
+
+![A remote desktop with a code editor and a chart in the viewer](docs/connected.png)
+
+| Light theme | Dark theme |
+| --- | --- |
+| [![The main window in the light theme](docs/light.png)](docs/light.png) | [![The main window in the dark theme](docs/dark.png)](docs/dark.png) |
+
+The screenshots show sample connections and a sample desktop. They were captured under Wine at 200 % scaling.
 
 ## Quick start
 
-1. Run `SlateVNCViewer.exe` and enter the address of the server. `host` uses port 5900, `host:1` means display 1 (port 5901), and `host:5901` or `host::5901` names the port itself.
+1. Run `SlateVNCViewer.exe` and enter the address of the server. `host` uses port 5900, `host:1` means display 1 (port 5901), and `host:5901` or `host::5901` names the port itself. The executable is not code-signed, so Windows may ask before it starts the first time.
 2. Click **Connect**. This also saves the connection in the list, where a double-click opens it next time.
 3. If the connection is encrypted, compare the key with the one that the server shows, then choose **Trust and connect**. Slate VNC, the server, lists it in **Activity** as `pin-sha256`.
 4. Enter the password. It is only kept if you tick **Remember on this PC**.
@@ -22,15 +32,6 @@
 > Classic VNC sends the screen, your input and the clipboard without encryption. The viewer encrypts whenever the server can and shows **Not encrypted** if it cannot. Set **Encryption** to **Required** to refuse such a connection, or use a VPN or an [SSH gateway](#encryption-and-trust).
 
 ## In a session
-
-<details>
-<summary>See an encrypted session</summary>
-
-![A remote desktop in the viewer. The title bar shows the encryption, the round trip, updates per second and bandwidth](docs/connected.png)
-
-This screenshot shows a sample desktop on a local TigerVNC server. All three were captured under Wine.
-
-</details>
 
 | Task | What to do |
 | --- | --- |
@@ -104,4 +105,4 @@ The [reference](docs/reference.md) covers storage, security and the protocol. Th
 
 ## License
 
-Slate VNC Viewer is available under the [MIT License](LICENSE). The executable embeds the project license and the notices for LibreSSL, libjpeg-turbo, zlib-ng and the bundled [Inter](assets/fonts/Inter-OFL.txt) and [Cascadia Code](assets/fonts/CascadiaCode-OFL.txt) font subsets. It also includes the [winpthreads notices](licenses/winpthreads.txt).
+Slate VNC Viewer is available under the [MIT License](LICENSE). You may use, change and share it, also commercially, as long as you keep the copyright and license notice. The executable embeds the project license and the notices for LibreSSL, libjpeg-turbo, zlib-ng and the bundled [Inter](assets/fonts/Inter-OFL.txt) and [Cascadia Code](assets/fonts/CascadiaCode-OFL.txt) font subsets. It also includes the [winpthreads notices](licenses/winpthreads.txt).
