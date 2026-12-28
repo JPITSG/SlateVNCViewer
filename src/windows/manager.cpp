@@ -782,12 +782,13 @@ void Manager::paintConnection(Draw& g, const Rect& card) {
                .icon = Lock,
                .text = protections[int(draft.protection)],
                .look = Look::Border});
-    const int first = y + 69, second = y + 133, gap = 12, name = room * 38 / 100,
-              third = (room - 2 * gap) / 3;
-    field(g, AddressField, {left, first, room - name - gap, 33}, L"Address");
-    field(g, NameField, {end - name, first, name, 33}, L"Name");
+    // Both rows share three columns, and the address takes two of them.
+    const int first = y + 69, second = y + 133, gap = 12, third = (room - 2 * gap) / 3,
+              middle = left + third + gap, last = middle + third + gap;
+    field(g, AddressField, {left, first, last - gap - left, 33}, L"Address");
+    field(g, NameField, {last, first, end - last, 33}, L"Name");
     field(g, UserField, {left, second, third, 33}, L"User name");
-    const Rect secret{left + third + gap, second, third, 33};
+    const Rect secret{middle, second, third, 33};
     const bool typed = GetWindowTextLengthW(fieldWindow(PasswordField)) > 0;
     field(g, PasswordField, secret,
           !typed && !draft.password.empty() && remember ? L"Password  ·  saved" : L"Password", 26);
@@ -796,10 +797,10 @@ void Manager::paintConnection(Draw& g, const Rect& card) {
                .icon = revealed ? Hide : Eye,
                .enabled = typed,
                .tip = revealed ? L"Hide password" : L"Show password"});
-    field(g, GatewayField, {secret.right() + gap, second, end - secret.right() - gap, 33}, L"SSH gateway");
+    field(g, GatewayField, {last, second, end - last, 33}, L"SSH gateway");
     const Text label = L"Remember password";
     check(g, Remember, {left, y + 177, 160, 24}, label, remember);
-    const int lock = left + 24 + g.width(label, Small) + 22;
+    const int lock = std::max(middle - 2, left + 24 + g.width(label, Small) + 12);
     const Text advice = !trimmed(value(GatewayField)).empty() ? L"SSH protects the way to the gateway."
                         : draft.protection == Protection::Required
                             ? L"Only connects if the server can encrypt."
