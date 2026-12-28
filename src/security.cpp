@@ -271,6 +271,9 @@ class Negotiation {
     }
 
     void encrypted(bool anonymous) {
+        // The viewer speaks first in TLS. What is here already came from someone on the way,
+        // and would otherwise count as part of the encrypted conversation.
+        if (in.buffered()) throw Violation("The server sent something before the encryption started");
         link.startTls(anonymous, host);
         session.cipher = link.cipher();
         if (!anonymous) verify();

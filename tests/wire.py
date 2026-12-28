@@ -642,6 +642,22 @@ def refused_rsa_key_gets_no_password(p):
     p.expect("^ended Cancelled$")
 
 
+@check()
+def nothing_slips_in_before_encryption(p):
+    p.version()
+    p.send("BBBB", 1, 19, 0, 2)
+    assert p.read(3) == bytes([19, 0, 2])
+    p.send("BBI", 0, 1, 260)
+    assert p.get("I") == 260
+    # Someone on the way adds a login result and a server name to the go-ahead.
+    p.send(struct.pack(">BI", 1, 0) + struct.pack(">HH", W, H) + NATIVE + struct.pack(">I", 4) + b"fake")
+    try:
+        p.encrypt(tls())
+    except OSError:
+        pass
+    assert "before the encryption started" in p.expect("^ended|^connected")
+
+
 @check(["user=ann", "password=apple pie"])
 def changed_traffic_ends_the_session(p):
     vencrypt(p, 262, tls())
