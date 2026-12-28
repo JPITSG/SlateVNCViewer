@@ -3,8 +3,11 @@
 It covers what is hard to find in a server package: old protocol versions, logins for a
 Mac and UltraVNC, and each extension by itself. Usage: wire.py PROBE [NAME ...]
 """
+import base64
+import functools
 import hashlib
 import os
+import random
 import re
 import socket
 import struct
@@ -16,13 +19,60 @@ import time
 import zlib
 from concurrent.futures import ThreadPoolExecutor
 
-from Crypto.Cipher import AES, DES
+from Crypto.Cipher import AES, DES, PKCS1_v1_5
+from Crypto.PublicKey import RSA
 
 PROBE = sys.argv[1]
 W, H = 96, 64
 FENCE, CU, SIZE, EXTENDED_SIZE = -312, -313, -223, -308
 CLIP = struct.unpack(">i", bytes.fromhex("c0a1e5ce"))[0]
 NATIVE = struct.pack(">BBBBHHHBBB3x", 32, 24, 0, 1, 255, 255, 255, 16, 8, 0)
+
+
+class Wire:
+    """The bytes as they travel."""
+
+    def __init__(self, connection):
+        self.socket = connection
+
+    def send(self, data):
+        self.socket.sendall(data)
+
+    def receive(self):
+        return self.socket.recv(65536)
+
+
+class Sealed:
+    """RSA-AES: a length, the encrypted message and its tag, over and over."""
+
+    def __init__(self, wire, read_key, write_key):
+        self.wire, self.read_key, self.write_key = wire, read_key, write_key
+        self.reads = self.writes = 0
+        self.data = b""
+
+    def seal(self, data):
+        head = struct.pack(">H", len(data))
+        box = AES.new(self.write_key, AES.MODE_EAX, nonce=self.writes.to_bytes(16, "little"))
+        self.writes += 1
+        box.update(head)
+        return head + b"".join(box.encrypt_and_digest(data))
+
+    def send(self, data):
+        self.wire.send(b"".join(self.seal(data[i:i + 8192]) for i in range(0, len(data), 8192)))
+
+    def receive(self):
+        while len(self.data) < 2 or len(self.data) < 18 + int.from_bytes(self.data[:2], "big"):
+            part = self.wire.receive()
+            if not part:
+                return part
+            self.data += part
+        size = int.from_bytes(self.data[:2], "big")
+        box = AES.new(self.read_key, AES.MODE_EAX, nonce=self.reads.to_bytes(16, "little"))
+        self.reads += 1
+        box.update(self.data[:2])
+        plain = box.decrypt_and_verify(self.data[2:2 + size], self.data[2 + size:18 + size])
+        self.data = self.data[18 + size:]
+        return plain
 
 
 class Peer:
@@ -36,6 +86,7 @@ class Peer:
             self.socket = listener.accept()[0]
         self.socket.settimeout(10)
         self.socket.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+        self.wire, self.pending = Wire(self.socket), b""
         self.lines, self.condition, self.cursor = [], threading.Condition(), 0
         threading.Thread(target=self.follow, daemon=True).start()
 
@@ -62,14 +113,14 @@ class Peer:
         self.probe.stdin.flush()
 
     def send(self, form, *values):
-        self.socket.sendall(form if isinstance(form, bytes) else struct.pack(">" + form, *values))
+        self.wire.send(form if isinstance(form, bytes) else struct.pack(">" + form, *values))
 
     def read(self, count):
-        data = b""
-        while len(data) < count:
-            part = self.socket.recv(count - len(data))
+        while len(self.pending) < count:
+            part = self.wire.receive()
             assert part, f"the probe hung up: {self.lines[-4:]}"
-            data += part
+            self.pending += part
+        data, self.pending = self.pending[:count], self.pending[count:]
         return data
 
     def get(self, form):
@@ -279,6 +330,82 @@ def plain_login_without_encryption(p):
     assert p.get("II") == (3, 10) and p.read(13) == b"annplain text"
     p.send("I", 0)
     p.start()
+
+
+@functools.lru_cache(None)
+def server_key():
+    return RSA.generate(1024)
+
+
+def rsa_aes(p, kind, user):
+    """Agrees on keys and returns the name and password that the viewer sends."""
+    large = kind in (129, 130)
+    hashed, size = (hashlib.sha256, 32) if large else (hashlib.sha1, 16)
+    p.version()
+    p.send("BB", 1, kind)
+    assert p.get("B") == kind
+    key = server_key()
+    mine = struct.pack(">I", 1024) + key.n.to_bytes(128, "big") + key.e.to_bytes(128, "big")
+    p.send(mine)
+    theirs = p.read(4 + 256 + 256)
+    assert theirs[:4] == struct.pack(">I", 2048)
+    modulus, exponent = int.from_bytes(theirs[4:260], "big"), int.from_bytes(theirs[260:], "big")
+    client_random = PKCS1_v1_5.new(key).decrypt(p.read(p.get("H")), None)
+    server_random = os.urandom(size)
+    secret = PKCS1_v1_5.new(RSA.construct((modulus, exponent))).encrypt(server_random)
+    p.send(struct.pack(">H", len(secret)) + secret)
+    p.wire = Sealed(p.wire, hashed(server_random + client_random).digest()[:size],
+                    hashed(client_random + server_random).digest()[:size])
+    assert p.read(hashed().digest_size) == hashed(theirs + mine).digest()
+    p.send(hashed(mine + theirs).digest())
+    p.send("B", 1 if user else 2)
+    login = p.read(p.get("B")), p.read(p.get("B"))
+    pin = p.expect("^proof ").split()[1]
+    assert pin == base64.b64encode(hashlib.sha256(mine).digest()).decode()
+    return login
+
+
+@check(["user=ann", "password=apple pie"])
+def rsa_aes_with_name(p):
+    assert rsa_aes(p, 129, True) == (b"ann", b"apple pie")
+    p.send("I", 0)
+    p.start()
+    assert "RSA-AES 256" in p.lines[p.cursor - 1]
+    p.update(rectangle(0, 0, 512, 256, SIZE))
+    p.expect("^size")
+    # Messages of any length, in pieces that end anywhere.
+    dice = random.Random(5)
+    picture = dice.randbytes(512 * 256 * 4) if hasattr(dice, "randbytes") else os.urandom(512 * 256 * 4)
+    data = struct.pack(">BxH", 0, 1) + rectangle(0, 0, 512, 256, 0, picture)
+    parts, at = [], 0
+    for size in [1, 1, 0, 2, 65535, 0, 0, 40000, 17, 65535, 65535] + [9999] * 99:
+        parts.append(p.wire.seal(data[at:at + size]))
+        at += size
+        if at >= len(data):
+            break
+    data = b"".join(parts)
+    while data:
+        size = dice.choice([1, 17, 3000, 70000])
+        p.socket.sendall(data[:size])
+        data = data[size:]
+        time.sleep(0.001)
+    p.expect("^update")
+    assert p.picture()[2] == b"".join(picture[i:i + 3][::-1] for i in range(0, len(picture), 4))
+    p.say("key 97")
+    assert p.until(4) == (1, 97)
+
+
+@check(["password=apple pie"])
+def rsa_aes_for_the_login(p):
+    plain = p.wire
+    assert rsa_aes(p, 6, False) == (b"", b"apple pie")
+    # What the viewer sends from here on is plain, and so is what the server sends.
+    p.pending, p.wire = p.wire.data, plain
+    p.send("I", 0)
+    p.start()
+    p.update(solid(0x123456))
+    p.expect("^update")
+    assert p.picture()[2] == rgb(0x123456)
 
 
 @check(["password=secret12", "protection=1"])

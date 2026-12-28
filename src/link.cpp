@@ -9,9 +9,6 @@ struct Link::Tls {
     SSL_CTX* context = nullptr;
     SSL* ssl = nullptr;
     BIO_METHOD* method = nullptr;
-    std::unique_ptr<Byte[]> ahead{new Byte[size]}; // Whole reads from the network, before decryption.
-    static constexpr size_t size = 128 * 1024;
-    size_t begin = 0, end = 0;
     bool ended = false;
     Link* link = nullptr;
 
@@ -22,24 +19,15 @@ struct Link::Tls {
     }
     int fetch(BIO* bio, char* to, int max) {
         BIO_clear_retry_flags(bio);
-        if (begin == end) {
-            if (ended) return 0;
-            const int n = link->socket.receive(ahead.get(), size);
-            if (n < 0) {
-                BIO_set_retry_read(bio);
-                return -1;
-            }
-            if (!n) {
-                ended = true;
-                return 0;
-            }
-            link->bytesIn += std::uint64_t(n);
-            begin = 0;
-            end = size_t(n);
+        if (link->begin == link->end) {
+            const int n = ended ? 0 : link->more();
+            if (n < 0) BIO_set_retry_read(bio);
+            ended = !n;
+            if (n <= 0) return n;
         }
-        const size_t n = std::min(size_t(max), end - begin);
-        std::memcpy(to, ahead.get() + begin, n);
-        begin += n;
+        const size_t n = std::min(size_t(max), link->end - link->begin);
+        std::memcpy(to, link->ahead.get() + link->begin, n);
+        link->begin += n;
         return int(n);
     }
     void create(Link* owner, bool anonymous, const std::string& host) {
@@ -143,32 +131,36 @@ void Link::write(View data) {
     }
 }
 
+int Link::more() {
+    // Whatever is left is the start of a message, so this moves little.
+    if (begin) std::memmove(ahead.get(), ahead.get() + begin, end - begin);
+    end -= begin;
+    begin = 0;
+    const int n = socket.receive(ahead.get() + end, capacity - end);
+    if (n <= 0) return n;
+    bytesIn += std::uint64_t(n);
+    end += size_t(n);
+    return n;
+}
 int Link::receiveSealed(Byte* to, size_t max) {
     Sealed& s = *sealed;
-    while (s.used == s.size) {
-        if (!s.need) {
-            s.need = 2;
-            s.have = 0;
-            s.in.resize(2);
+    while (s.used == s.plain.size()) {
+        const View data{ahead.get() + begin, end - begin};
+        const size_t size = data.size() < 2 ? 0 : size_t(data[0] << 8 | data[1]);
+        if (data.size() < 2 + size + Eax::tagSize) {
+            if (const int n = more(); n <= 0) return n;
+            continue;
         }
-        while (s.have < s.need) {
-            const int n = socket.receive(s.in.data() + s.have, s.need - s.have);
-            if (n <= 0) return n;
-            bytesIn += std::uint64_t(n);
-            s.have += size_t(n);
-            if (s.have == 2 && s.need == 2) {
-                s.need = 2 + size_t(s.in[0] << 8 | s.in[1]) + Eax::tagSize;
-                s.in.resize(s.need);
-            }
-        }
-        const size_t size = s.need - 2 - Eax::tagSize;
-        s.plain.resize(size);
-        if (!s.read.open({s.in.data(), 2}, {s.in.data() + 2, s.need - 2}, s.plain.data()))
+        // Straight to where it has to go, if it fits.
+        const bool fits = size <= max;
+        s.plain.resize(fits ? 0 : size);
+        s.used = 0;
+        if (!s.read.open(data.first(2), data.subspan(2, size + Eax::tagSize), fits ? to : s.plain.data()))
             throw Closed("The encrypted connection was tampered with");
-        s.need = s.used = 0;
-        s.size = size;
+        begin += 2 + size + Eax::tagSize;
+        if (fits && size) return int(size);
     }
-    const size_t n = std::min(max, s.size - s.used);
+    const size_t n = std::min(max, s.plain.size() - s.used);
     std::memcpy(to, s.plain.data() + s.used, n);
     s.used += n;
     return int(n);
@@ -190,6 +182,13 @@ int Link::receive(Byte* to, size_t max) {
         throw Closed("The encrypted connection failed");
     }
     if (sealed) return receiveSealed(to, max);
+    if (begin != end) {
+        // What came after the last encrypted message.
+        const size_t n = std::min(max, end - begin);
+        std::memcpy(to, ahead.get() + begin, n);
+        begin += n;
+        return int(n);
+    }
     const int n = socket.receive(to, max);
     if (n > 0) bytesIn += std::uint64_t(n);
     return n;
@@ -275,7 +274,7 @@ Proof Link::proof() const {
 }
 void Link::startSealed(View readKey, View writeKey) {
     std::lock_guard lock(guard);
-    sealed.reset(new Sealed{Eax(readKey), Eax(writeKey), {}, {}});
+    sealed.reset(new Sealed{Eax(readKey), Eax(writeKey), {}});
 }
 void Link::stopSealed() {
     std::lock_guard lock(guard);

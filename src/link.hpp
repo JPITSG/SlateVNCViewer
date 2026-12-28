@@ -26,15 +26,22 @@ class Link final : public Source {
     std::unique_ptr<Tls> tls;
     struct Sealed {
         Eax read, write;
-        Bytes in, plain; // One message, then its contents.
-        size_t need = 0, have = 0, used = 0, size = 0;
+        Bytes plain; // The contents of a message that did not fit where they had to go.
+        size_t used = 0;
     };
     std::unique_ptr<Sealed> sealed;
     std::atomic<std::uint64_t> bytesIn{}, bytesOut{};
+    // Whole reads from the network, before decryption. Only the reading thread uses this.
+    // It holds any message of RSA-AES.
+    static constexpr size_t capacity = 128 * 1024;
+    std::unique_ptr<Byte[]> ahead{new Byte[capacity]};
+    size_t begin = 0, end = 0;
 
     void push(View);
     void flush();
-    int receive(Byte*, size_t); // Like Socket's, after decryption.
+    // Like Socket's. The first reads ahead, the others return data after decryption.
+    int more();
+    int receive(Byte*, size_t);
     int receiveSealed(Byte*, size_t);
     void pump(int timeout);
 
