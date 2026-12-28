@@ -683,7 +683,7 @@ def older_anonymous_tls_hides_everything(p):
     p.send("BB", 1, 18)
     assert p.get("B") == 18
     p.encrypt(anonymous_tls())
-    p.send("BB", 1, 2)
+    p.send("BBBB", 3, 130, 6, 2)  # RSA-AES does not work inside TLS.
     assert p.get("B") == 2
     challenge = os.urandom(16)
     p.send(challenge)
