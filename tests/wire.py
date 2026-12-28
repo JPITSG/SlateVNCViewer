@@ -846,6 +846,41 @@ def outside_the_screen(p):
 
 
 @check()
+def empty_rectangles(p):
+    """They draw nothing, but their data still belongs to the compression streams."""
+    p.open()
+    pack = {stream: zlib.compressobj() for stream in ("zlib", "zrle", "tight")}
+
+    def packed(stream, data):
+        return pack[stream].compress(data) + pack[stream].flush(zlib.Z_SYNC_FLUSH)
+
+    def long(stream, data):
+        data = packed(stream, data)
+        return struct.pack(">I", len(data)) + data
+
+    def tight(control, data):
+        data = packed("tight", data)
+        return control + bytes([len(data) & 127 | 128, len(data) >> 7]) + data
+
+    def empty():
+        nothing = struct.pack(">I", 0)
+        return [(0, b""), (1, bytes(4)), (2, bytes(8)), (4, bytes(8)), (5, b""), (6, nothing), (6, long("zlib", b"")),
+                (7, b"\0"), (7, b"\x80red"), (7, b"\x40\1\1redred"), (7, b"\x40\1\2redredred"), (7, b"\x40\2"),
+                (15, b""), (16, nothing), (16, long("zrle", b""))]
+
+    blue = struct.pack("<I", 0x0000FF)
+    full = {6: lambda: long("zlib", blue * (W * H)), 7: lambda: tight(b"\0", b"\0\0\xff" * (W * H)),
+            16: lambda: long("zrle", (b"\1" + blue[:3]) * 2)}
+    for w, h in ((0, 0), (5, 0), (0, 5)):
+        for encoding, data in full.items():
+            p.update(*(rectangle(1, 1, w, h, *one) for one in empty()), rectangle(0, 0, W, H, encoding, data()))
+            p.expect("^update")
+            assert p.picture()[2] == rgb(0x0000FF)
+            p.update(solid(0))
+            p.expect("^update")
+
+
+@check()
 def slow_update_appears_early(p):
     p.open()
     p.send(struct.pack(">BxH", 0, 2) + solid(0x222222, W, 32))

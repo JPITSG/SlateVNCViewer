@@ -476,6 +476,7 @@ void Decoder::run(Job& job, Tools& tools, bool shared) {
         if (shared) release(job);
         data = tools.scratch.data();
     }
+    if (r.empty()) return; // Its data still belonged to the compression stream.
     switch (job.kind) {
     case Job::Copy:
         screen.copy(r, job.source.x, job.source.y);
