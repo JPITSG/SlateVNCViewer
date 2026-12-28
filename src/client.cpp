@@ -240,10 +240,12 @@ void Client::loop() {
         case 250: {
             in->skip(1);
             in->skip(1);
-            if (in->u8() == 1) {
+            const auto answer = in->u8();
+            if (answer == 1) {
                 restartable = true;
                 viewer.abilities();
-            }
+            } else if (!answer && powering.exchange(false))
+                viewer.log("The server refused to restart or shut down");
             break;
         }
         default:
@@ -707,8 +709,9 @@ void Client::resize(int w, int h) {
     link->write(out);
 }
 void Client::power(Power action) {
-    if (active && restartable && !settings.viewOnly)
-        link->write(Packet().u8(250).u8(0).u8(1).u8(unsigned(action)));
+    if (!active || !restartable || settings.viewOnly) return;
+    powering = true;
+    link->write(Packet().u8(250).u8(0).u8(1).u8(unsigned(action)));
 }
 Statistics Client::statistics() const {
     Statistics s;

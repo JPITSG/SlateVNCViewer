@@ -72,7 +72,7 @@ class Client {
     std::atomic<bool> stop{}, active{}, hidden{};
 
     // What the server supports, as far as it has said.
-    std::atomic<bool> fences{}, resizable{}, scanCodes{}, moreButtons{}, restartable{};
+    std::atomic<bool> fences{}, resizable{}, scanCodes{}, moreButtons{}, restartable{}, powering{};
     std::atomic<std::uint32_t> clipboardFlags{}, clipboardLimit{};
     std::atomic<int> locks{-1}; // Scroll, Num and Caps Lock at the server, or -1 if unknown.
     std::atomic<bool> streaming{}, canStream{};

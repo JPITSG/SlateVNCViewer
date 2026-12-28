@@ -1310,8 +1310,14 @@ def power(p):
     p.expect("^waited$")
     p.send("BBBB", 250, 0, 1, 1)
     p.expect("^abilities$")
+    p.send("BBBB", 250, 0, 1, 0)  # Nobody asked for anything.
+    p.send("B", 2)
+    p.expect("^bell$")
+    assert not any(line.startswith("log ") for line in p.lines)
     p.say("power 4")
     assert p.until(250) == (1, 4)
+    p.send("BBBB", 250, 0, 1, 0)
+    p.expect("^log The server refused to restart or shut down$")
 
 
 @check(["quality=1"])

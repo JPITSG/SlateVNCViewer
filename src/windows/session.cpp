@@ -161,6 +161,7 @@ class SessionWindow final : public Shell, Viewer {
         nameEvent,
         abilityEvent,
         endEvent,
+        remarkEvent, // Something did not work.
         surfaceEvent,
         pictureEvent
     };
@@ -226,7 +227,7 @@ class SessionWindow final : public Shell, Viewer {
     Proof proof;
     bool needUser{}, needPassword{}, keyChanged{}, hidden{}, prompting{}, slow{}; // Slow to answer.
     Session about;
-    std::string remoteName, copiedText;
+    std::string remoteName, copiedText, remark;
     DWORD copiedAt{}; // The state of the clipboard on this PC when that text came.
     std::shared_ptr<const CursorShape> shape;
     int pointerX{}, pointerY{};
@@ -332,7 +333,14 @@ class SessionWindow final : public Shell, Viewer {
         tell(bellEvent);
     }
     void abilities() override { tell(abilityEvent); }
-    void log(const std::string& text) override { note(widen(text)); }
+    void log(const std::string& text) override {
+        note(widen(text));
+        {
+            std::lock_guard lock(talk);
+            remark = text;
+        }
+        tell(remarkEvent);
+    }
     bool credentials(Credentials& c, bool user, bool password) override {
         std::unique_lock lock(talk);
         needUser = user;
@@ -1239,7 +1247,8 @@ class SessionWindow final : public Shell, Viewer {
             if (auto text = clipboardText(nullptr, 20000)) {
                 typing = widen(*text);
                 SetTimer(hwnd, typeTimer, 10, nullptr);
-            }
+            } else
+                tell(L"There is no text on the clipboard");
             return;
         case KeysWhenFull:
         case KeysAlways:
@@ -1675,6 +1684,13 @@ class SessionWindow final : public Shell, Viewer {
         case abilityEvent:
             followSize();
             break;
+        case remarkEvent: {
+            std::unique_lock lock(talk);
+            const Text text = widen(remark);
+            lock.unlock();
+            tell(text);
+            break;
+        }
         case endEvent:
             ended();
             break;
