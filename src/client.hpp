@@ -1,0 +1,139 @@
+#pragma once
+#include "decoder.hpp"
+#include "security.hpp"
+#include <chrono>
+
+namespace slate {
+enum class Quality { Automatic, Lossless, High, Medium, Low };
+enum class Colors { Full, Thousands, Few };
+
+struct Settings {
+    Address address;
+    Credentials login;
+    Protection protection = Protection::Automatic;
+    bool shared = true, viewOnly = false, clipboard = true;
+    Quality quality = Quality::Automatic;
+    Colors colors = Colors::Full;
+    std::int32_t encoding = -1; // The preferred one, or -1 for automatic.
+};
+
+struct CursorShape {
+    int w = 0, h = 0, x = 0, y = 0; // Size and hot spot.
+    std::vector<Pixel> pixels;      // Straight ARGB.
+};
+struct Screen {
+    std::uint32_t id;
+    Rect area;
+    std::uint32_t flags;
+};
+struct Statistics {
+    std::uint64_t received = 0, sent = 0, updates = 0, rectangles = 0, pixels = 0;
+    double latency = -1;  // Milliseconds for a message to the server and back.
+    double decode = 0;    // Milliseconds from the start of an update to the screen, lately.
+    double bandwidth = 0; // Megabits per second while the network was the limit.
+    std::int32_t encoding = Raw;
+    bool pushed = false; // The server sends updates without being asked for each.
+};
+
+// What the client reports. Every call comes from the thread inside run().
+class Viewer : public Guard {
+  public:
+    virtual void connected(const Session&, const std::string& name) = 0;
+    virtual void renamed(const std::string& name) = 0;
+    virtual void resized(int width, int height) = 0;
+    // Shows the changed parts. The image stays untouched until this returns.
+    virtual void updated(const Framebuffer&, std::span<const Rect> changed) = 0;
+    virtual void cursor(const CursorShape&) = 0;
+    virtual void pointerMoved(int x, int y) = 0;      // By the server or another viewer.
+    virtual void copied(const std::string& text) = 0; // UTF-8 with \n line ends.
+    virtual void bell() = 0;
+    virtual void abilities() = 0; // canResize() or canRestart() changed.
+};
+
+// One connection to a server. Everything but run() works from any thread and never waits.
+class Client {
+    using Clock = std::chrono::steady_clock;
+    Viewer& viewer;
+    Settings settings;
+    std::unique_ptr<Link> link;
+    std::unique_ptr<Reader> in;
+    Framebuffer screen;
+    std::unique_ptr<Decoder> decoder;
+    Damage damage;
+    Format format, serverFormat;
+    std::atomic<bool> stop{}, active{}, hidden{};
+
+    // What the server supports, as far as it has said.
+    std::atomic<bool> fences{}, resizable{}, scanCodes{}, moreButtons{}, restartable{};
+    std::atomic<std::uint32_t> clipboardFlags{};
+    std::atomic<int> locks{-1}; // Scroll, Num and Caps Lock at the server, or -1 if unknown.
+    std::atomic<bool> streaming{}, canStream{};
+    std::atomic<int> stopped{}; // Confirmations still to come after turning streaming off.
+    std::atomic<int> width{}, height{};
+    std::uint32_t clipboardLimit = 0;
+
+    std::mutex guard; // For the following, which the user interface changes.
+    std::vector<Screen> screens;
+    std::string outgoing; // Text that the server may ask for.
+    unsigned buttons = 0;
+    int pointerX = 0, pointerY = 0;
+    bool pointerWaits = false;
+    Quality quality{};
+    std::int32_t preferred = -1;
+
+    int jpeg = 8, level = 2; // What automatic quality settled on.
+    Clock::time_point updateStarted{}, lastShown{}, nextPing{};
+    std::uint64_t updateBytes = 0;
+    double bandwidth = 0;
+    std::atomic<double> latency{-1}, decodeTime{}, bandwidthShown{};
+    std::atomic<std::uint64_t> updates{}, rectangles{}, pixelCount{};
+    std::atomic<std::int32_t> lastEncoding{Raw};
+
+    void initialize(const Session&);
+    void loop();
+    void update();
+    void present();
+    void tune(std::uint64_t bytes, double seconds);
+    void encodings(Packet&);
+    void request(Packet&, bool incremental);
+    void stream(Packet&, bool on);
+    void resizeTo(int width, int height);
+    void screenLayout(const Rect&);
+    void plainCursor(const Rect&, bool bitmap);
+    void alphaCursor(const Rect&);
+    void vmwareCursor(const Rect&);
+    void fence();
+    void serverText();
+    void extendedText(std::uint32_t size);
+    void provideText(Packet&, const std::string&);
+    void ping();
+
+  public:
+    Client(Viewer&, Settings);
+    ~Client();
+    // Connects and handles everything the server sends until the connection ends,
+    // which it reports by throwing Closed, Denied or Violation.
+    void run();
+    void run(Socket); // For a server that connected to this PC.
+    void cancel();
+    const Settings& options() const { return settings; } // Holds the login that worked.
+
+    // Buttons are a bit each: left, middle, right, wheel up, down, left, right, back, forward.
+    // Returns false if a movement has to wait until settlePointer().
+    bool pointer(int x, int y, unsigned buttons);
+    bool settlePointer();
+    void key(bool down, std::uint32_t keysym, std::uint32_t scanCode);
+    int serverLocks() const { return locks; }
+    bool usesScanCodes() const { return scanCodes; }
+    void copy(const std::string& text);
+    void refresh();
+    void show(bool visible); // Pauses updates while nobody can see them.
+    void prefer(Quality, std::int32_t encoding);
+    bool canResize() const { return resizable; }
+    void resize(int width, int height);
+    bool canRestart() const { return restartable; }
+    enum class Power { ShutDown = 2, Restart = 3, Reset = 4 };
+    void power(Power);
+    Statistics statistics() const;
+};
+} // namespace slate

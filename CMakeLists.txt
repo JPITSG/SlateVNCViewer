@@ -1,0 +1,75 @@
+cmake_minimum_required(VERSION 3.24)
+file(STRINGS VERSION SLATE_VERSION LIMIT_COUNT 1)
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS VERSION)
+project(SlateVNCViewer VERSION ${SLATE_VERSION} LANGUAGES C CXX)
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
+  set(CMAKE_BUILD_TYPE Release)
+endif()
+find_package(Threads REQUIRED)
+include(cmake/dependencies.cmake)
+
+option(SLATE_STAGE_RELEASE "Stage x64 releases in dist" ON)
+if(WIN32)
+  enable_language(RC)
+  add_compile_definitions(UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN _WIN32_WINNT=0x0A00)
+endif()
+if(MSVC)
+  add_compile_options(/utf-8 /W4 /permissive-)
+else()
+  add_compile_options(-Wall -Wextra -Wpedantic)
+endif()
+
+# Everything that speaks the protocol. It builds and runs on Linux for the tests.
+add_library(rfb STATIC src/pixels.cpp src/inflate.cpp src/decoder.cpp src/socket.cpp src/link.cpp
+    src/crypto.cpp src/security.cpp src/client.cpp src/keysym.cpp src/address.cpp)
+target_include_directories(rfb PUBLIC src)
+target_link_libraries(rfb PUBLIC Threads::Threads slate_tls slate_jpeg zlib-ng::zlibstatic)
+if(WIN32)
+  target_link_libraries(rfb PUBLIC ws2_32 bcrypt)
+endif()
+
+if(WIN32)
+  configure_file(src/windows/resources.rc.in resources.rc @ONLY)
+  add_executable(SlateVNCViewer WIN32 src/windows/main.cpp src/windows/manager.cpp src/windows/session.cpp
+      src/windows/shell.cpp src/windows/controls.cpp src/windows/screen.cpp src/windows/keyboard.cpp
+      src/windows/store.cpp src/windows/system.cpp src/windows/tunnel.cpp
+      ${CMAKE_CURRENT_BINARY_DIR}/resources.rc)
+  target_compile_definitions(SlateVNCViewer PRIVATE SLATE_VERSION=L"${PROJECT_VERSION}")
+  target_link_libraries(SlateVNCViewer PRIVATE rfb gdiplus gdi32 user32 shell32 advapi32 crypt32 dwmapi
+      msimg32 imm32 ole32 comdlg32 winmm dxguid)
+  if(MINGW)
+    target_link_options(SlateVNCViewer PRIVATE -municode -static -s -Wl,--no-insert-timestamp)
+  elseif(MSVC)
+    target_link_options(SlateVNCViewer PRIVATE /MANIFEST:NO)
+  endif()
+  if(SLATE_STAGE_RELEASE AND CMAKE_SIZEOF_VOID_P EQUAL 8 AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(AMD64|amd64|x86_64|X86_64)$")
+    add_custom_target(dist ALL
+      COMMAND "${CMAKE_COMMAND}" "-DAPP=$<TARGET_FILE:SlateVNCViewer>"
+              "-DDIST=${PROJECT_SOURCE_DIR}/dist" "-DRELEASE=${PROJECT_VERSION}"
+              "-DCONFIG=$<CONFIG>" -P "${PROJECT_SOURCE_DIR}/cmake/dist.cmake"
+      DEPENDS SlateVNCViewer VERBATIM)
+  endif()
+endif()
+
+include(CTest)
+if(BUILD_TESTING)
+  add_executable(slate_tests tests/core.cpp)
+  add_executable(slate_probe tests/probe.cpp)
+  add_executable(slate_bench EXCLUDE_FROM_ALL tests/benchmark.cpp)
+  foreach(test_target slate_tests slate_probe slate_bench)
+    target_link_libraries(${test_target} PRIVATE rfb)
+    if(MINGW)
+      target_link_options(${test_target} PRIVATE -static)
+    endif()
+  endforeach()
+  add_test(NAME unit COMMAND slate_tests)
+  find_package(Python3 COMPONENTS Interpreter)
+  if(Python3_FOUND)
+    add_test(NAME wire COMMAND ${Python3_EXECUTABLE} ${PROJECT_SOURCE_DIR}/tests/wire.py $<TARGET_FILE:slate_probe>)
+    set_tests_properties(wire PROPERTIES TIMEOUT 60)
+  endif()
+endif()

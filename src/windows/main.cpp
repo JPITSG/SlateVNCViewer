@@ -1,0 +1,239 @@
+#include "app.hpp"
+#include "manager.hpp"
+#include "session.hpp"
+#include "system.hpp"
+#include "tunnel.hpp"
+#include <objidl.h>
+#include <gdiplus.h>
+#include <shellapi.h>
+#include <deque>
+
+namespace slate {
+namespace app {
+namespace {
+std::mutex guard;
+std::deque<Event> events;
+HWND watcher{};
+} // namespace
+void record(const Text& text) {
+    Event e{{}, text};
+    GetLocalTime(&e.time);
+    {
+        std::lock_guard lock(guard);
+        events.push_back(std::move(e));
+        if (events.size() > 256) events.pop_front();
+    }
+    changed();
+}
+std::vector<Event> history() {
+    std::lock_guard lock(guard);
+    return {events.begin(), events.end()};
+}
+void clearHistory() {
+    std::lock_guard lock(guard);
+    events.clear();
+}
+void watch(HWND h) {
+    std::lock_guard lock(guard);
+    watcher = h;
+}
+void changed() {
+    std::lock_guard lock(guard);
+    if (watcher) PostMessageW(watcher, changedEvent, 0, 0);
+}
+} // namespace app
+
+namespace {
+constexpr wchar_t controllerClass[] = L"SlateVNC.Viewer.Controller";
+// What the command line asks for.
+struct Command {
+    Profile profile;
+    Credentials login;
+    Text saved; // The name of a saved connection.
+    int listen = 0;
+    bool connect = false, help = false;
+    Text problem;
+};
+Command read(const Text& line) {
+    Command c;
+    int count = 0;
+    auto words = CommandLineToArgvW((L"viewer " + line).c_str(), &count);
+    for (int i = 1; words && i < count; ++i) {
+        const Text word = words[i];
+        const auto next = [&]() -> Text {
+            if (i + 1 < count) return words[++i];
+            c.problem = word + L" needs a value.";
+            return {};
+        };
+        // A misspelled value must not weaken what the user asked for.
+        const auto choice = [&](const Text& value, std::span<const wchar_t* const> names) {
+            for (size_t n = 0; n < names.size(); ++n)
+                if (value == names[n]) return int(n);
+            if (c.problem.empty()) c.problem = value + L" is not a value for " + word + L".";
+            return 0;
+        };
+        auto& p = c.profile;
+        if (word == L"--view-only")
+            p.viewOnly = true;
+        else if (word == L"--full-screen")
+            p.fullScreen = true;
+        else if (word == L"--exclusive")
+            p.shared = false;
+        else if (word == L"--user")
+            p.user = next();
+        else if (word == L"--gateway")
+            p.gateway = next();
+        else if (word == L"--connection")
+            c.saved = next();
+        else if (word == L"--encryption") {
+            const wchar_t* modes[] = {L"automatic", L"required", L"off"};
+            p.protection = Protection(choice(next(), modes));
+        } else if (word == L"--quality") {
+            const wchar_t* levels[] = {L"automatic", L"lossless", L"high", L"medium", L"low"};
+            p.quality = Quality(choice(next(), levels));
+        } else if (word == L"--listen") {
+            c.listen = i + 1 < count ? _wtoi(words[i + 1]) : 0;
+            if (c.listen > 0 && c.listen < 65536)
+                ++i;
+            else
+                c.listen = int(setting(L"ListenPort", 5500));
+        } else if (word == L"--help" || word == L"/?")
+            c.help = true;
+        else if (word.rfind(L"--", 0) == 0)
+            c.problem = L"There is no option " + word + L".";
+        else if (word.size() > 4 && !_wcsicmp(word.c_str() + word.size() - 4, L".vnc")) {
+            if (readFile(word, p, c.login))
+                c.connect = true;
+            else
+                c.problem = L"This file does not describe a VNC connection: " + word;
+        } else {
+            Address a;
+            if (parse(narrow(word), a) && !a.host.empty()) {
+                p.address = widen(a.text());
+                c.connect = true;
+            } else
+                c.problem = L"This address is not valid: " + word;
+        }
+    }
+    LocalFree(words);
+    return c;
+}
+
+// Owns the manager and takes orders from further starts of the app.
+class Controller {
+    HWND hwnd{};
+    Manager manager;
+    void obey(const Text& line) {
+        Command c = read(line);
+        if (!c.saved.empty() && c.problem.empty()) {
+            c.problem = L"There is no saved connection named " + c.saved + L".";
+            for (auto& p : loadProfiles())
+                if (!_wcsicmp(p.title().c_str(), c.saved.c_str())) {
+                    // Options only add to what was saved.
+                    p.viewOnly |= c.profile.viewOnly;
+                    p.fullScreen |= c.profile.fullScreen;
+                    c.problem.clear();
+                    if (!raiseSession(p.id)) openSession(p);
+                    break;
+                }
+            if (c.problem.empty()) return;
+        }
+        if (!c.problem.empty() || c.help)
+            ask(manager.hwnd, {.title = L"Slate VNC Viewer " SLATE_VERSION,
+                               .heading = c.help ? L"Command line" : c.problem,
+                               .body = L"SlateVNCViewer.exe [options] [address, vnc://address or .vnc file]",
+                               .icon = c.help ? Info : Warning,
+                               .tone = c.help ? Tone::Normal : Tone::Caution,
+                               .rows = {{L"--connection NAME", L"Open a saved connection"},
+                                        {L"--view-only", L"Only watch"},
+                                        {L"--full-screen", L"Start in full screen"},
+                                        {L"--exclusive", L"Disconnect other viewers"},
+                                        {L"--user NAME", L"Sign in with this name"},
+                                        {L"--gateway USER@HOST", L"Connect through an SSH server"},
+                                        {L"--encryption MODE", L"automatic, required or off"},
+                                        {L"--quality LEVEL", L"automatic, lossless, high, medium or low"},
+                                        {L"--listen [PORT]", L"Wait for servers that connect to this PC"}}});
+        else if (c.connect)
+            return openSession(c.profile, c.login);
+        manager.open();
+        if (c.listen) manager.listen(c.listen);
+    }
+    static LRESULT CALLBACK procedure(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
+        auto self = reinterpret_cast<Controller*>(GetWindowLongPtrW(h, GWLP_USERDATA));
+        if (msg == app::changedEvent && self) {
+            // One look is enough for everything that happened so far.
+            MSG more;
+            while (PeekMessageW(&more, h, app::changedEvent, app::changedEvent, PM_REMOVE)) {
+            }
+            self->manager.refresh();
+            return 0;
+        }
+        if (msg == WM_APP && self) {
+            std::unique_ptr<Text> line(reinterpret_cast<Text*>(lp));
+            self->obey(*line);
+            return 0;
+        }
+        if (msg == WM_COPYDATA && self) {
+            const auto& data = *reinterpret_cast<COPYDATASTRUCT*>(lp);
+            if (data.cbData > 65536 || data.cbData % sizeof(wchar_t)) return FALSE;
+            // The other process waits, so answer it first.
+            auto line = new Text(static_cast<wchar_t*>(data.lpData), data.cbData / sizeof(wchar_t));
+            PostMessageW(h, WM_APP, 0, LPARAM(line));
+            return TRUE;
+        }
+        return DefWindowProcW(h, msg, wp, lp);
+    }
+
+  public:
+    static HWND find() { return FindWindowExW(HWND_MESSAGE, nullptr, controllerClass, nullptr); }
+    int run(const Text& line) {
+        WNDCLASSW cls{};
+        cls.lpfnWndProc = procedure;
+        cls.hInstance = module();
+        cls.lpszClassName = controllerClass;
+        RegisterClassW(&cls);
+        hwnd =
+            CreateWindowExW(0, controllerClass, L"", 0, 0, 0, 0, 0, HWND_MESSAGE, nullptr, module(), nullptr);
+        if (!hwnd) return 1;
+        SetWindowLongPtrW(hwnd, GWLP_USERDATA, LONG_PTR(this));
+        app::watch(hwnd);
+        app::record(L"Slate VNC Viewer " SLATE_VERSION);
+        obey(line);
+        Shell::loop([this] { return manager.hwnd || activeSessions(); });
+        app::watch(nullptr);
+        waitForSessions();
+        DestroyWindow(hwnd);
+        return 0;
+    }
+};
+} // namespace
+} // namespace slate
+
+int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR line, int) {
+    using namespace slate;
+    // Only load libraries from Windows itself, not from the folder of a download.
+    SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32);
+    Gdiplus::GdiplusStartupInput input;
+    ULONG_PTR token{};
+    if (Gdiplus::GdiplusStartup(&token, &input, nullptr) != Gdiplus::Ok) return 1;
+    setNight(setting(L"Dark", systemDark()) != 0);
+    int result = 0;
+    if (!answerSsh(result)) {
+        Handle instance(CreateMutexW(nullptr, FALSE, L"Local\\SlateVNCViewer"));
+        HWND other{};
+        if (instance && GetLastError() == ERROR_ALREADY_EXISTS)
+            for (int tries = 0; tries < 40 && !other; ++tries)
+                if (other = Controller::find(); !other) Sleep(50);
+        if (other) {
+            // The app that already runs opens another window.
+            DWORD process{};
+            GetWindowThreadProcessId(other, &process);
+            AllowSetForegroundWindow(process);
+            COPYDATASTRUCT data{0, DWORD(wcslen(line) * sizeof(wchar_t)), line};
+            SendMessageW(other, WM_COPYDATA, 0, LPARAM(&data));
+        } else
+            result = Controller().run(line);
+    }
+    Gdiplus::GdiplusShutdown(token);
+    return result;
+}

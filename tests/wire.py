@@ -1,0 +1,594 @@
+"""Plays the server for the test probe, one connection per check.
+
+It covers what is hard to find in a server package: old protocol versions, logins for a
+Mac and UltraVNC, and each extension by itself. Usage: wire.py PROBE [NAME ...]
+"""
+import hashlib
+import os
+import re
+import socket
+import struct
+import subprocess as sp
+import sys
+import tempfile
+import threading
+import time
+import zlib
+from concurrent.futures import ThreadPoolExecutor
+
+from Crypto.Cipher import AES, DES
+
+PROBE = sys.argv[1]
+W, H = 96, 64
+FENCE, CU, SIZE, EXTENDED_SIZE = -312, -313, -223, -308
+CLIP = struct.unpack(">i", bytes.fromhex("c0a1e5ce"))[0]
+NATIVE = struct.pack(">BBBBHHHBBB3x", 32, 24, 0, 1, 255, 255, 255, 16, 8, 0)
+
+
+class Peer:
+    """The server's end of one connection, and the probe's output."""
+
+    def __init__(self, *options):
+        with socket.create_server(("127.0.0.1", 0)) as listener:
+            listener.settimeout(10)
+            port = listener.getsockname()[1]
+            self.probe = sp.Popen([PROBE, f"127.0.0.1::{port}", *options], stdin=sp.PIPE, stdout=sp.PIPE, text=True)
+            self.socket = listener.accept()[0]
+        self.socket.settimeout(10)
+        self.socket.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+        self.lines, self.condition, self.cursor = [], threading.Condition(), 0
+        threading.Thread(target=self.follow, daemon=True).start()
+
+    def follow(self):
+        for line in self.probe.stdout:
+            with self.condition:
+                self.lines.append(line.rstrip("\n"))
+                self.condition.notify_all()
+
+    def expect(self, pattern):
+        """Waits for a line after the last one that was expected."""
+        with self.condition:
+            deadline = time.time() + 8
+            while True:
+                for i in range(self.cursor, len(self.lines)):
+                    if re.search(pattern, self.lines[i]):
+                        self.cursor = i + 1
+                        return self.lines[i]
+                assert time.time() < deadline, f"no {pattern!r} in {self.lines[-6:]}"
+                self.condition.wait(0.2)
+
+    def say(self, text):
+        self.probe.stdin.write(text + "\n")
+        self.probe.stdin.flush()
+
+    def send(self, form, *values):
+        self.socket.sendall(form if isinstance(form, bytes) else struct.pack(">" + form, *values))
+
+    def read(self, count):
+        data = b""
+        while len(data) < count:
+            part = self.socket.recv(count - len(data))
+            assert part, f"the probe hung up: {self.lines[-4:]}"
+            data += part
+        return data
+
+    def get(self, form):
+        values = struct.unpack(">" + form, self.read(struct.calcsize(">" + form)))
+        return values[0] if len(values) == 1 else values
+
+    def message(self):
+        """Reads one message from the viewer."""
+        kind = self.get("B")
+        if kind == 0:
+            return kind, self.read(19)[3:]
+        if kind == 2:
+            count = self.get("xH")
+            return kind, list(struct.unpack(f">{count}i", self.read(4 * count)))
+        if kind == 3:
+            return kind, self.get("BHHHH")
+        if kind == 4:
+            return kind, self.get("BxxI")
+        if kind == 5:
+            mask, x, y = self.get("BHH")
+            return kind, (mask, x, y, self.get("B") if mask & 128 else 0)
+        if kind == 6:
+            size = self.get("xxxi")
+            return kind, (size, self.read(abs(size)))
+        if kind == 150:
+            return kind, self.get("BHHHH")
+        if kind == 248:
+            flags, size = self.get("xxxIB")
+            return kind, (flags, self.read(size))
+        if kind == 250:
+            return kind, self.get("xBB")
+        if kind == 251:
+            w, h, count = self.get("xHHBx")
+            return kind, (w, h, [self.get("IHHHHI") for _ in range(count)])
+        if kind == 255:
+            return kind, self.get("BHII")
+        raise AssertionError(f"unknown message {kind}")
+
+    def until(self, wanted, test=lambda value: True):
+        while True:
+            kind, value = self.message()
+            if kind == wanted and test(value):
+                return value
+
+    def version(self, text="RFB 003.008\n"):
+        self.send(text.encode())
+        return self.read(12)
+
+    def open(self, encodings=(), shared=1, pixel_format=NATIVE):
+        """Signs the probe in without a password and finishes the setup."""
+        assert self.version() == b"RFB 003.008\n"
+        self.send("BB", 1, 1)
+        assert self.get("B") == 1
+        self.send("I", 0)
+        return self.start(pixel_format)
+
+    def start(self, pixel_format=NATIVE):
+        assert self.get("B") == 1
+        self.send(struct.pack(">HH", W, H) + pixel_format + struct.pack(">I", 4) + b"test")
+        self.offered = self.until(2)
+        self.expect("^connected")
+        return self.until(3)
+
+    def update(self, *rectangles, count=None):
+        self.send(struct.pack(">BxH", 0, len(rectangles) if count is None else count) + b"".join(rectangles))
+
+    def picture(self):
+        name = tempfile.mktemp(prefix="slate-wire-")
+        self.say("save " + name)
+        self.expect("^saved")
+        with open(name, "rb") as file:
+            header = file.readline().split()
+            data = file.read()
+        os.remove(name)
+        return int(header[1]), int(header[2]), data
+
+    def close(self):
+        self.socket.close()
+        try:
+            self.probe.stdin.close()
+            self.probe.wait(5)
+        except Exception:
+            self.probe.kill()
+
+
+def rectangle(x, y, w, h, encoding, data=b""):
+    return struct.pack(">HHHHi", x, y, w, h, encoding) + data
+
+
+def solid(color, w=W, h=H, x=0, y=0):
+    return rectangle(x, y, w, h, 0, struct.pack("<I", color) * (w * h))
+
+
+def rgb(color, count=W * H):
+    return struct.pack(">I", color)[1:] * count
+
+
+def vnc_key(data):
+    return bytes(int(f"{b:08b}"[::-1], 2) for b in data)
+
+
+def vnc_answer(challenge, password):
+    return DES.new(vnc_key(password.ljust(8, b"\0")[:8]), DES.MODE_ECB).encrypt(challenge)
+
+
+checks = {}
+
+
+def check(options=()):
+    def add(function):
+        checks[function.__name__] = (function, options)
+        return function
+    return add
+
+
+# Versions and logins
+
+@check(["password=secret12"])
+def version_3_3(p):
+    assert p.version("RFB 003.003\n") == b"RFB 003.003\n"
+    challenge = os.urandom(16)
+    p.send(struct.pack(">I", 2) + challenge)
+    assert p.read(16) == vnc_answer(challenge, b"secret12")
+    p.send("I", 0)
+    p.start()
+
+
+@check()
+def version_3_3_open(p):
+    p.version("RFB 003.003\n")
+    p.send("I", 1)  # The setup follows without a result.
+    p.start()
+
+
+@check()
+def version_3_7_open(p):
+    assert p.version("RFB 003.007\n") == b"RFB 003.007\n"
+    p.send("BB", 1, 1)
+    assert p.get("B") == 1
+    p.start()
+
+
+@check(["user=ann", "password=apple pie"])
+def mac(p):
+    assert p.version("RFB 003.889\n") == b"RFB 003.008\n"
+    p.send("5B", 4, 30, 33, 36, 35)
+    assert p.get("B") == 30
+    prime = int("FFFFFFFFFFFFFFFFC90FDAA22168C234C4C6628B80DC1CD129024E088A67CC74020BBEA63B139B22514A08798E3404DDEF9519B3"
+                "CD3A431B302B0A6DF25F14374FE1356D6D51C245E485B576625E7EC6F44C42E9A637ED6B0BFF5CB6F406B7EDEE386BFB5A89"
+                "9FA5AE9F24117C4B1FE649286651ECE65381FFFFFFFFFFFFFFFF", 16)
+    secret = int.from_bytes(os.urandom(120), "big")
+    p.send(struct.pack(">HH", 2, 128) + prime.to_bytes(128, "big") + pow(2, secret, prime).to_bytes(128, "big"))
+    sealed, theirs = p.read(128), int.from_bytes(p.read(128), "big")
+    key = hashlib.md5(pow(theirs, secret, prime).to_bytes(128, "big")).digest()
+    plain = AES.new(key, AES.MODE_ECB).decrypt(sealed)
+    assert plain[:4] == b"ann\0" and plain[64:74] == b"apple pie\0"
+    p.send("I", 0)
+    p.start()
+
+
+@check(["user=DOMAIN\\ann", "password=long password"])
+def ultravnc_windows_login(p):
+    p.version()
+    p.send("BB", 1, 113)
+    assert p.get("B") == 113
+    prime, secret = 0x7FFFFFFFFFFFFFE7, 0x123456789ABCDEF
+    p.send("QQQ", 5, prime, pow(5, secret, prime))
+    theirs = p.get("Q")
+    key = pow(theirs, secret, prime).to_bytes(8, "big")
+    user, password = p.read(256), p.read(64)
+    assert DES.new(vnc_key(key), DES.MODE_CBC, key).decrypt(user)[:11] == b"DOMAIN\\ann\0"
+    assert DES.new(vnc_key(key), DES.MODE_CBC, key).decrypt(password)[:14] == b"long password\0"
+    p.send("I", 0)
+    p.start()
+
+
+@check(["password=secret12"])
+def tight_login(p):
+    p.version()
+    p.send("BB", 1, 16)
+    assert p.get("B") == 16
+    p.send(struct.pack(">I", 1) + struct.pack(">I4s8s", 0, b"TGHT", b"NOTUNNEL"))
+    assert p.get("I") == 0
+    p.send(struct.pack(">II4s8s", 1, 2, b"STDV", b"VNCAUTH_"))
+    assert p.get("I") == 2
+    challenge = os.urandom(16)
+    p.send(challenge)
+    assert p.read(16) == vnc_answer(challenge, b"secret12")
+    p.send("I", 0)
+    assert p.get("B") == 1
+    capability = struct.pack(">I4s8s", 1, b"TGHT", b"SOMETHIN")
+    p.send(struct.pack(">HH", W, H) + NATIVE + struct.pack(">I", 4) + b"test" + struct.pack(">HHHH", 1, 0, 2, 0) + capability * 3)
+    p.until(3)
+    p.update(solid(0x123456))
+    p.expect("^update")
+
+
+@check(["user=ann", "password=plain text"])
+def plain_login_without_encryption(p):
+    p.version()
+    p.send("BB", 1, 19)
+    assert p.get("B") == 19
+    p.send("BB", 0, 2)
+    assert p.get("BB") == (0, 2)
+    p.send("BBI", 0, 1, 256)
+    assert p.get("I") == 256
+    assert p.get("II") == (3, 10) and p.read(13) == b"annplain text"
+    p.send("I", 0)
+    p.start()
+
+
+@check(["password=secret12", "protection=1"])
+def encryption_required(p):
+    p.version()
+    p.send("BBB", 2, 2, 1)
+    assert "does not offer encryption" in p.expect("^ended")
+
+
+@check(["password=wrong"])
+def wrong_password(p):
+    p.version()
+    p.send("BB", 1, 2)
+    assert p.get("B") == 2
+    p.send(bytes(16))
+    p.read(16)
+    p.send(struct.pack(">II", 1, 7) + b"Not you")
+    p.expect("^denied Not you$")
+
+
+@check()
+def refused(p):
+    p.version()
+    p.send(struct.pack(">BI", 0, 9) + b"Too early")
+    p.expect("^denied Too early$")
+
+
+@check(["ask=typed in"])
+def asks_for_password(p):
+    p.version()
+    p.send("BB", 1, 2)
+    p.get("B")
+    challenge = os.urandom(16)
+    p.send(challenge)
+    p.expect("^ask password$")
+    assert p.read(16) == vnc_answer(challenge, b"typed in")
+
+
+@check()
+def not_a_vnc_server(p):
+    p.send(b"HTTP/1.1 400 Bad Request\r\n")
+    p.expect("^ended This is not a VNC server")
+
+
+# Setup and updates
+
+@check()
+def setup_in_one_write(p):
+    # The usual format needs no message, and the first request asks for everything.
+    assert p.open() == (0, 0, 0, W, H)
+    assert p.offered[0] == 1 and p.offered[1] == 7 and 0 in p.offered
+    assert not [e for e in p.offered if e in (-260, 50)]  # Nothing it could not decode.
+
+
+@check()
+def asks_before_decoding(p):
+    p.open()
+    # The next request leaves as soon as an update starts, not when it ends.
+    p.send(struct.pack(">BxH", 0, 1) + rectangle(0, 0, W, H, 0))
+    assert p.until(3) == (1, 0, 0, W, H)
+    p.send(rgb(0) * 0 + struct.pack("<I", 0x0A0B0C) * (W * H))
+    p.expect("^update")
+    assert p.picture() == (W, H, rgb(0x0A0B0C))
+
+
+@check(["colors=1"])
+def sets_pixel_format(p):
+    assert p.version() == b"RFB 003.008\n"
+    p.send("BB", 1, 1)
+    p.get("B")
+    p.send("I", 0)
+    p.get("B")
+    p.send(struct.pack(">HH", W, H) + NATIVE + struct.pack(">I", 0))
+    assert p.until(0)[:4] == bytes([16, 16, 0, 1])
+    p.until(3)
+    p.update(rectangle(0, 0, W, H, 0, struct.pack("<H", 0xF800) * (W * H)))
+    p.expect("^update")
+    assert p.picture()[2] == rgb(0xFF0000)
+
+
+@check()
+def big_endian_server(p):
+    big = struct.pack(">BBBBHHHBBB3x", 32, 24, 1, 1, 255, 255, 255, 16, 8, 0)
+    p.version()
+    p.send("BB", 1, 1)
+    p.get("B")
+    p.send("I", 0)
+    p.get("B")
+    p.send(struct.pack(">HH", W, H) + big + struct.pack(">I", 0))
+    assert p.until(0) == NATIVE
+
+
+@check()
+def last_rectangle_marker(p):
+    p.open()
+    p.update(solid(0x111111), rectangle(0, 0, 0, 0, -224), count=0xFFFF)
+    p.expect("^update")
+    assert p.picture()[2] == rgb(0x111111)
+
+
+@check()
+def trle(p):
+    p.open()
+    # Solid, a palette, the same palette again, plain runs, and indexed runs with the last palette.
+    a, b = b"\x01\x02\x03", b"\x04\x05\x06"
+    tiles = [b"\x01" + a, b"\x02" + a + b + b"\x55\x55" * 16, b"\x7f" + b"\xff\xff" * 16,
+             b"\x80" + a + b"\xfe" + b + b"\x00", b"\x81" + b"\x81\xfe" + b"\x00", b"\x01" + b]
+    p.update(rectangle(0, 0, 96, 16, 15, b"".join(tiles)))
+    p.expect("^update")
+    row = p.picture()[2][:96 * 3]
+    one, two = a[::-1], b[::-1]
+    assert row[:48] == one * 16 and row[48:96] == (one + two) * 8 and row[96:144] == two * 16
+    assert row[144:192] == one * 16 and row[192:240] == two * 16 and row[240:288] == two * 16
+
+
+@check()
+def outside_the_screen(p):
+    p.open()
+    p.update(rectangle(W - 1, 0, 2, 1, 0, bytes(8)))
+    p.expect("^ended The server sent a rectangle outside")
+
+
+@check()
+def slow_update_appears_early(p):
+    p.open()
+    p.send(struct.pack(">BxH", 0, 2) + solid(0x222222, W, 32))
+    p.expect("^update")  # While the second half is still on its way.
+    p.send(solid(0x333333, W, 32, 0, 32))
+    p.expect("^update")
+
+
+@check()
+def streaming(p):
+    p.open()
+    assert {FENCE, CU} <= set(p.offered)
+    p.send("B", 150)
+    assert p.until(150) == (1, 0, 0, W, H)
+    p.update(solid(1))
+    p.update(solid(2))
+    p.expect("^update")
+    p.expect("^update")
+    p.say("hide")
+    assert p.until(150)[0] == 0
+    p.send("B", 150)
+    p.say("show")
+    assert p.until(150)[0] == 1
+    p.update(rectangle(0, 0, 50, 40, SIZE))
+    assert p.until(150) == (1, 0, 0, 50, 40)
+    p.say("stats")
+    assert "pushed=1" in p.expect("^stats")
+
+
+@check()
+def fences(p):
+    p.open()
+    p.send(struct.pack(">B3xIB", 248, 0x80000003, 5) + b"hello")
+    assert p.until(248) == (3, b"hello")
+    flags, payload = p.until(248)  # The viewer measures the delay the same way.
+    assert flags == 0x80000000
+    p.send(struct.pack(">B3xIB", 248, 0, len(payload)) + payload)
+    time.sleep(0.05)
+    p.say("stats")
+    latency = float(re.search(r"latency=([\d.e+-]+)", p.expect("^stats"))[1])
+    assert 0 < latency < 200
+
+
+@check()
+def hidden_viewer_stops_asking(p):
+    p.open()
+    p.say("hide")
+    p.say("wait 50")
+    p.expect("^waited")
+    p.update(solid(5))
+    p.expect("^update")
+    p.say("show")
+    assert p.until(3) == (1, 0, 0, W, H)
+
+
+@check()
+def resizing(p):
+    p.open()
+    p.update(rectangle(0, 0, 40, 30, SIZE))
+    p.expect("^size 40 30$")
+    assert p.until(3, lambda r: r[3:] == (40, 30))[0] == 0
+    layout = struct.pack(">B3xIHHHHI", 1, 77, 0, 0, 60, 50, 9)
+    p.update(rectangle(0, 0, 60, 50, EXTENDED_SIZE, layout))
+    p.expect("^abilities")
+    p.expect("^size 60 50$")
+    p.say("resize 200 100")
+    assert p.until(251) == (200, 100, [(77, 0, 0, 200, 100, 9)])
+    p.update(rectangle(1, 1, 60, 50, EXTENDED_SIZE, layout))  # The server says no.
+    p.expect("^log The server does not let")
+
+
+# Pointer and keyboard
+
+@check()
+def pointer_shapes(p):
+    p.open()
+    p.update(rectangle(1, 2, 9, 3, -239, bytes(9 * 3 * 4) + b"\xff\x80" * 3))
+    p.expect("^cursor 9 3 1 2$")
+    p.update(rectangle(3, 4, 10, 2, -240, bytes(6) + bytes(8)))
+    p.expect("^cursor 10 2 3 4$")
+    p.update(rectangle(0, 0, 2, 2, -314, struct.pack(">i", 0) + bytes(16)))
+    p.expect("^cursor 2 2 0 0$")
+    p.update(rectangle(5, 6, 4, 4, 0x574D5664, b"\0\0" + bytes(128)))
+    p.expect("^cursor 4 4 5 6$")
+    p.update(rectangle(0, 0, 0, 0, -239))
+    p.expect("^cursor 0 0 0 0$")
+    p.update(rectangle(11, 12, 0, 0, -232))
+    p.expect("^pointer 11 12$")
+
+
+@check()
+def buttons(p):
+    p.open()
+    p.say("move 7 8 129")  # Left and Back, which needs the longer message.
+    assert p.until(5) == (1, 7, 8, 0)
+    p.update(rectangle(0, 0, 0, 0, -316))
+    p.say("wait 50")
+    p.expect("^waited")
+    p.say("move 9 8 385")
+    assert p.until(5) == (0x81, 9, 8, 3)
+
+
+@check()
+def keys(p):
+    p.open()
+    p.say("key 97")
+    assert p.until(4) == (1, 97) and p.until(4) == (0, 97)
+
+
+@check(["viewonly"])
+def view_only(p):
+    p.open()
+    p.say("key 97")
+    p.say("move 1 1 1")
+    p.say("copy secret")
+    p.say("refresh")
+    kind, value = p.message()
+    while kind == 3 and value[0]:
+        kind, value = p.message()
+    assert kind == 3 and value[0] == 0
+
+
+# Clipboard, bell and the rest
+
+@check()
+def plain_clipboard(p):
+    p.open()
+    p.send(struct.pack(">B3xI", 3, 7) + b"caf\xe9\r\nx")
+    p.expect("^clipboard café$")
+    p.say("copy naïve €")
+    assert p.until(6) == (7, "naïve ?".encode("latin-1"))
+
+
+@check()
+def unicode_clipboard(p):
+    p.open()
+    assert CLIP in p.offered
+    capabilities = struct.pack(">II", 0x1F000001, 0)
+    p.send(struct.pack(">B3xi", 3, -len(capabilities)) + capabilities)
+    size, data = p.until(6)
+    assert size == -8 and struct.unpack(">I", data[:4])[0] & 0x1F000001 == 0x1F000001
+    p.say("copy grün 漢字")
+    assert p.until(6) == (-4, struct.pack(">I", 1 << 27 | 1))
+    p.send(struct.pack(">B3xiI", 3, -4, 1 << 25 | 1))
+    size, data = p.until(6)
+    plain = zlib.decompress(data[4:])
+    assert data[:4] == struct.pack(">I", 1 << 28 | 1)
+    assert plain[4:] == "grün 漢字\0".encode() and struct.unpack(">I", plain[:4])[0] == len(plain) - 4
+    p.send(struct.pack(">B3xiI", 3, -4, 1 << 27 | 1))
+    assert p.until(6) == (-4, struct.pack(">I", 1 << 25 | 1))
+    text = "Ελλάδα\0".encode()
+    body = struct.pack(">I", 1 << 28 | 1) + zlib.compress(struct.pack(">I", len(text)) + text)
+    p.send(struct.pack(">B3xi", 3, -len(body)) + body)
+    p.expect("^clipboard Ελλάδα$")
+
+
+@check()
+def other_messages(p):
+    p.open()
+    p.send(struct.pack(">BxHH", 1, 0, 2) + bytes(12))  # A palette nobody asked for.
+    p.send("B", 2)
+    p.expect("^bell$")
+    p.update(rectangle(0, 0, 0, 0, -307, struct.pack(">I", 3) + b"new"))
+    p.expect("^name new$")
+    p.send("BBBB", 250, 0, 1, 1)
+    p.expect("^abilities$")
+    p.send("B", 99)
+    p.expect("^ended The server sent an unknown message")
+
+
+def run(name):
+    function, options = checks[name]
+    started, peer = time.time(), None
+    try:
+        peer = Peer(*options)
+        function(peer)
+        return f"ok   {name} ({time.time() - started:.2f} s)", True
+    except Exception as error:
+        return f"FAIL {name}: {type(error).__name__} {error} {peer.lines[-3:] if peer else ''}", False
+    finally:
+        if peer:
+            peer.close()
+
+
+names = sys.argv[2:] or list(checks)
+with ThreadPoolExecutor(8) as pool:
+    results = list(pool.map(run, names))
+for line, _ in results:
+    print(line)
+sys.exit(not all(good for _, good in results))

@@ -1,0 +1,180 @@
+#include "system.hpp"
+#include <dwmapi.h>
+#include <shlobj.h>
+#include <wincrypt.h>
+#include <mmsystem.h>
+#include <atomic>
+#include <cstring>
+
+namespace slate {
+Text widen(const std::string& s) {
+    const int n = MultiByteToWideChar(CP_UTF8, 0, s.data(), int(s.size()), nullptr, 0);
+    Text out(size_t(n), 0);
+    MultiByteToWideChar(CP_UTF8, 0, s.data(), int(s.size()), out.data(), n);
+    return out;
+}
+std::string narrow(const Text& s) {
+    const int n = WideCharToMultiByte(CP_UTF8, 0, s.data(), int(s.size()), nullptr, 0, nullptr, nullptr);
+    std::string out(size_t(n), 0);
+    WideCharToMultiByte(CP_UTF8, 0, s.data(), int(s.size()), out.data(), n, nullptr, nullptr);
+    return out;
+}
+
+namespace {
+// Another program can have the clipboard open for a moment.
+bool openClipboard(HWND owner) {
+    for (int tries = 0; tries < 5; ++tries) {
+        if (OpenClipboard(owner)) return true;
+        Sleep(5);
+    }
+    return false;
+}
+bool isDark(const wchar_t* path, const wchar_t* name) {
+    DWORD value = 1, size = sizeof(value);
+    return RegGetValueW(HKEY_CURRENT_USER, path, name, RRF_RT_REG_DWORD, nullptr, &value, &size) ==
+               ERROR_SUCCESS &&
+           !value;
+}
+struct Blob {
+    DATA_BLOB blob{};
+    ~Blob() {
+        if (!blob.pbData) return;
+        SecureZeroMemory(blob.pbData, blob.cbData);
+        LocalFree(blob.pbData);
+    }
+};
+} // namespace
+bool setText(HWND owner, const Text& value) {
+    if (!openClipboard(owner)) return false;
+    bool copied = false;
+    const size_t size = (value.size() + 1) * sizeof(wchar_t);
+    HGLOBAL data = GlobalAlloc(GMEM_MOVEABLE, size);
+    if (data) {
+        if (auto p = GlobalLock(data)) {
+            std::memcpy(p, value.c_str(), size);
+            GlobalUnlock(data);
+            copied = EmptyClipboard() && SetClipboardData(CF_UNICODETEXT, data);
+        }
+        if (!copied) GlobalFree(data);
+    }
+    CloseClipboard();
+    return copied;
+}
+std::optional<std::string> clipboardText(HWND owner) {
+    if ((owner && GetClipboardOwner() == owner) || !IsClipboardFormatAvailable(CF_UNICODETEXT) ||
+        !openClipboard(owner))
+        return {};
+    std::optional<std::string> result;
+    auto data = GetClipboardData(CF_UNICODETEXT);
+    if (auto p = data ? static_cast<const wchar_t*>(GlobalLock(data)) : nullptr) {
+        Text text;
+        for (size_t i = 0; i < GlobalSize(data) / 2 && p[i]; ++i)
+            if (p[i] != L'\r') text.push_back(p[i]);
+        GlobalUnlock(data);
+        result = narrow(text);
+    }
+    CloseClipboard();
+    return result;
+}
+bool setPicture(HWND owner, HBITMAP picture) {
+    if (!picture || !openClipboard(owner)) return false;
+    const bool copied = EmptyClipboard() && SetClipboardData(CF_BITMAP, picture);
+    CloseClipboard();
+    return copied;
+}
+bool systemDark() {
+    return isDark(L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize", L"AppsUseLightTheme");
+}
+
+bool certified(const std::vector<Bytes>& chain, const std::string& host) {
+    if (chain.empty() || host.empty()) return false;
+    HCERTSTORE others = CertOpenStore(CERT_STORE_PROV_MEMORY, 0, 0, 0, nullptr);
+    if (!others) return false;
+    for (size_t i = 1; i < chain.size(); ++i)
+        CertAddEncodedCertificateToStore(others, X509_ASN_ENCODING, chain[i].data(), DWORD(chain[i].size()),
+                                         CERT_STORE_ADD_ALWAYS, nullptr);
+    bool good = false;
+    if (auto own = CertCreateCertificateContext(X509_ASN_ENCODING, chain[0].data(), DWORD(chain[0].size()))) {
+        char purpose[] = szOID_PKIX_KP_SERVER_AUTH;
+        LPSTR purposes[] = {purpose};
+        CERT_CHAIN_PARA want{};
+        want.cbSize = sizeof(want);
+        want.RequestedUsage.dwType = USAGE_MATCH_TYPE_OR;
+        want.RequestedUsage.Usage.cUsageIdentifier = 1;
+        want.RequestedUsage.Usage.rgpszUsageIdentifier = purposes;
+        PCCERT_CHAIN_CONTEXT found{};
+        if (CertGetCertificateChain(nullptr, own, nullptr, others, &want, 0, nullptr, &found)) {
+            Text name = widen(host);
+            SSL_EXTRA_CERT_CHAIN_POLICY_PARA server{};
+            server.cbSize = sizeof(server);
+            server.dwAuthType = AUTHTYPE_SERVER;
+            server.pwszServerName = name.data();
+            CERT_CHAIN_POLICY_PARA rules{};
+            rules.cbSize = sizeof(rules);
+            rules.pvExtraPolicyPara = &server;
+            CERT_CHAIN_POLICY_STATUS status{};
+            status.cbSize = sizeof(status);
+            good = CertVerifyCertificateChainPolicy(CERT_CHAIN_POLICY_SSL, found, &rules, &status) &&
+                   !status.dwError;
+            CertFreeCertificateChain(found);
+        }
+        CertFreeCertificateContext(own);
+    }
+    CertCloseStore(others, 0);
+    return good;
+}
+
+Bytes protect(const std::string& secret) {
+    DATA_BLOB plain{DWORD(secret.size()), reinterpret_cast<BYTE*>(const_cast<char*>(secret.data()))};
+    Blob out;
+    if (secret.empty() || !CryptProtectData(&plain, L"Slate VNC Viewer", nullptr, nullptr, nullptr,
+                                            CRYPTPROTECT_UI_FORBIDDEN, &out.blob))
+        return {};
+    return {out.blob.pbData, out.blob.pbData + out.blob.cbData};
+}
+std::string unprotect(const Bytes& data) {
+    DATA_BLOB in{DWORD(data.size()), const_cast<BYTE*>(data.data())};
+    Blob out;
+    if (data.empty() ||
+        !CryptUnprotectData(&in, nullptr, nullptr, nullptr, nullptr, CRYPTPROTECT_UI_FORBIDDEN, &out.blob))
+        return {};
+    return {reinterpret_cast<char*>(out.blob.pbData), out.blob.cbData};
+}
+
+void hurry(bool on) {
+    static std::atomic<int> sessions{};
+    const int count = on ? ++sessions : --sessions;
+    if (count != (on ? 1 : 0)) return;
+    struct {
+        ULONG version, control, state;
+    } throttling{1, on ? 1u | 4u : 0u, 0}; // Neither slow down nor ignore the timer resolution.
+    using Fn = BOOL(WINAPI*)(HANDLE, int, void*, DWORD);
+    if (auto set = procedure<Fn>(L"kernel32.dll", "SetProcessInformation"))
+        set(GetCurrentProcess(), 4, &throttling, sizeof(throttling));
+    if (on)
+        timeBeginPeriod(1);
+    else
+        timeEndPeriod(1);
+    SetPriorityClass(GetCurrentProcess(), on ? ABOVE_NORMAL_PRIORITY_CLASS : NORMAL_PRIORITY_CLASS);
+}
+Text pictureFolder() {
+    wchar_t path[MAX_PATH]{};
+    for (int kind : {CSIDL_MYPICTURES, CSIDL_PERSONAL, CSIDL_DESKTOPDIRECTORY})
+        if (SUCCEEDED(SHGetFolderPathW(nullptr, kind, nullptr, SHGFP_TYPE_CURRENT, path)) && *path)
+            return path;
+    return L".";
+}
+Text errorText(DWORD error) {
+    wchar_t text[512]{};
+    DWORD n = FormatMessageW(FORMAT_MESSAGE_FROM_SYSTEM | FORMAT_MESSAGE_IGNORE_INSERTS, nullptr, error, 0,
+                             text, 512, nullptr);
+    while (n && (text[n - 1] <= L' ' || text[n - 1] == L'.'))
+        text[--n] = 0;
+    return n ? text : L"Windows error " + std::to_wstring(error);
+}
+Text program() {
+    Text path(32768, 0);
+    path.resize(GetModuleFileNameW(nullptr, path.data(), DWORD(path.size())));
+    return path;
+}
+} // namespace slate

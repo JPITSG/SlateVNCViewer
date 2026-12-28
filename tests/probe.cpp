@@ -1,0 +1,180 @@
+// A viewer without a window for the tests. It prints what happens and follows commands
+// from standard input: "save FILE", "key SYM", "move X Y BUTTONS", "copy TEXT", "resize W H",
+// "wait MS", "stats", "hide", "show", "quality N ENCODING" and "quit".
+#include "client.hpp"
+#include <cstdlib>
+#include <fstream>
+#include <iostream>
+#include <map>
+#include <sstream>
+using namespace slate;
+
+struct Probe final : Viewer {
+    std::mutex guard;
+    Framebuffer copy;
+    std::uint64_t changed = 0;
+    bool trusting = true, quiet = false;
+    Credentials saved;
+    void say(const std::string& s) {
+        std::lock_guard lock(guard);
+        std::cout << s << std::endl;
+    }
+    bool credentials(Credentials& c, bool user, bool password) override {
+        say(std::string("ask") + (user ? " user" : "") + (password ? " password" : ""));
+        if (saved.password.empty()) return false;
+        if (c.user.empty()) c.user = saved.user;
+        c.password = saved.password;
+        return true;
+    }
+    bool trust(const Proof& p) override {
+        say("proof " + p.pin + " " + std::to_string(p.chain.size()) + " " + p.subject);
+        return trusting;
+    }
+    void log(const std::string& s) override { say("log " + s); }
+    void connected(const Session& s, const std::string& name) override {
+        say("connected 3." + std::to_string(s.minor) + " | " + s.method + " | " + s.cipher + " | " + name);
+    }
+    void renamed(const std::string& name) override { say("name " + name); }
+    void resized(int w, int h) override {
+        {
+            std::lock_guard lock(guard);
+            copy.resize(w, h);
+        }
+        say("size " + std::to_string(w) + " " + std::to_string(h));
+    }
+    void updated(const Framebuffer& f, std::span<const Rect> list) override {
+        std::lock_guard lock(guard);
+        for (auto& r : list)
+            for (int y = r.y; y < r.bottom(); ++y)
+                std::copy_n(f.at(r.x, y), r.w, copy.at(r.x, y));
+        ++changed;
+        if (!quiet) std::cout << "update " << list.size() << std::endl;
+    }
+    void cursor(const CursorShape& c) override {
+        say("cursor " + std::to_string(c.w) + " " + std::to_string(c.h) + " " + std::to_string(c.x) + " " +
+            std::to_string(c.y));
+    }
+    void pointerMoved(int x, int y) override {
+        say("pointer " + std::to_string(x) + " " + std::to_string(y));
+    }
+    void copied(const std::string& s) override { say("clipboard " + s); }
+    void bell() override { say("bell"); }
+    void abilities() override { say("abilities"); }
+    void save(const std::string& file) {
+        std::lock_guard lock(guard);
+        std::ofstream out(file, std::ios::binary);
+        out << "P6 " << copy.width() << " " << copy.height() << " 255\n";
+        std::string row(size_t(copy.width()) * 3, 0);
+        for (int y = 0; y < copy.height(); ++y) {
+            for (int x = 0; x < copy.width(); ++x) {
+                const Pixel p = *copy.at(x, y);
+                row[size_t(x) * 3] = char(p >> 16);
+                row[size_t(x) * 3 + 1] = char(p >> 8);
+                row[size_t(x) * 3 + 2] = char(p);
+            }
+            out.write(row.data(), std::streamsize(row.size()));
+        }
+    }
+};
+
+int main(int argc, char** argv) {
+    Settings s;
+    Probe probe;
+    int listen = 0;
+    if (argc < 2) return 2;
+    if (std::string(argv[1]) == "--listen")
+        listen = std::atoi(argv[2]);
+    else if (!parse(argv[1], s.address))
+        return 2;
+    for (int i = listen ? 3 : 2; i < argc; ++i) {
+        const std::string a = argv[i], value = a.substr(std::min(a.size(), a.find('=') + 1));
+        if (a.rfind("user=", 0) == 0) s.login.user = value;
+        if (a.rfind("password=", 0) == 0) s.login.password = value;
+        if (a.rfind("ask=", 0) == 0) probe.saved.password = value;
+        if (a.rfind("encoding=", 0) == 0) s.encoding = std::atoi(value.c_str());
+        if (a.rfind("quality=", 0) == 0) s.quality = Quality(std::atoi(value.c_str()));
+        if (a.rfind("colors=", 0) == 0) s.colors = Colors(std::atoi(value.c_str()));
+        if (a.rfind("protection=", 0) == 0) s.protection = Protection(std::atoi(value.c_str()));
+        if (a == "distrust") probe.trusting = false;
+        if (a == "quiet") probe.quiet = true;
+        if (a == "viewonly") s.viewOnly = true;
+    }
+    Client client(probe, s);
+    std::atomic<int> result{0};
+    std::thread network([&] {
+        try {
+            if (listen) {
+                Listener listener(listen);
+                probe.say("listening");
+                auto socket = listener.accept(20000);
+                if (!socket) throw Closed("Nobody connected");
+                client.run(std::move(*socket));
+            } else
+                client.run();
+        } catch (const Denied& e) {
+            probe.say(std::string("denied ") + e.what());
+            result = 3;
+        } catch (const std::exception& e) {
+            probe.say(std::string("ended ") + e.what());
+            result = 4;
+        }
+        if (result) std::_Exit(result);
+    });
+    for (std::string line; std::getline(std::cin, line);) {
+        std::istringstream words(line);
+        std::string command;
+        words >> command;
+        if (command == "quit") break;
+        if (command == "save") {
+            std::string file;
+            words >> file;
+            probe.save(file);
+            probe.say("saved");
+        }
+        if (command == "key") {
+            std::uint32_t sym = 0;
+            words >> sym;
+            client.key(true, sym, 0);
+            client.key(false, sym, 0);
+        }
+        if (command == "move") {
+            int x = 0, y = 0;
+            unsigned buttons = 0;
+            words >> x >> y >> buttons;
+            client.pointer(x, y, buttons);
+        }
+        if (command == "copy") client.copy(line.size() > 5 ? line.substr(5) : "");
+        if (command == "resize") {
+            int w = 0, h = 0;
+            words >> w >> h;
+            client.resize(w, h);
+        }
+        if (command == "wait") {
+            int ms = 0;
+            words >> ms;
+            std::this_thread::sleep_for(std::chrono::milliseconds(ms));
+            probe.say("waited");
+        }
+        if (command == "hide") client.show(false);
+        if (command == "show") client.show(true);
+        if (command == "refresh") client.refresh();
+        if (command == "quality") {
+            int q = 0, e = -1;
+            words >> q >> e;
+            client.prefer(Quality(q), e);
+        }
+        if (command == "stats") {
+            const auto t = client.statistics();
+            std::ostringstream out;
+            out << "stats updates=" << t.updates << " rectangles=" << t.rectangles
+                << " received=" << t.received << " latency=" << t.latency << " decode=" << t.decode
+                << " encoding=" << encodingName(t.encoding) << " pushed=" << t.pushed
+                << " bandwidth=" << t.bandwidth;
+            probe.say(out.str());
+        }
+    }
+    client.cancel();
+    network.join();
+    std::cout.flush();
+    std::_Exit(0);
+}

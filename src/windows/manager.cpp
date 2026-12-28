@@ -1,0 +1,846 @@
+#include "manager.hpp"
+#include "app.hpp"
+#include "session.hpp"
+#include "system.hpp"
+#include <commdlg.h>
+#include <shellapi.h>
+#include <windowsx.h>
+
+namespace slate {
+namespace {
+constexpr UINT incomingEvent = WM_APP + 20;
+Text number(int n) {
+    return std::to_wstring(n);
+}
+Text stamp(const SYSTEMTIME& t, bool withSeconds) {
+    wchar_t s[40]{};
+    swprintf(s, 40, L"%04d-%02d-%02d %02d:%02d", t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute);
+    if (withSeconds) swprintf(s + wcslen(s), 8, L":%02d", t.wSecond);
+    return s;
+}
+Text lastUsed(std::uint64_t time) {
+    if (!time) return L"Never";
+    const FILETIME stamp_{DWORD(time), DWORD(time >> 32)};
+    SYSTEMTIME utc{}, local{}, now{};
+    FileTimeToSystemTime(&stamp_, &utc);
+    SystemTimeToTzSpecificLocalTime(nullptr, &utc, &local);
+    GetLocalTime(&now);
+    const Text s = stamp(local, false);
+    const bool today = local.wYear == now.wYear && local.wMonth == now.wMonth && local.wDay == now.wDay;
+    return today ? L"Today, " + s.substr(11) : s.substr(0, 10);
+}
+Text trimmed(Text s) {
+    while (!s.empty() && iswspace(s.back()))
+        s.pop_back();
+    size_t start = 0;
+    while (start < s.size() && iswspace(s[start]))
+        ++start;
+    return s.substr(start);
+}
+Text lower(Text s) {
+    CharLowerBuffW(s.data(), DWORD(s.size()));
+    return s;
+}
+bool matches(const Profile& p, const Text& words) {
+    for (auto* text : {&p.name, &p.address, &p.user, &p.gateway})
+        if (lower(*text).find(words) != Text::npos) return true;
+    return false;
+}
+} // namespace
+
+bool readFile(const Text& path, Profile& p, Credentials& login) {
+    Handle file(CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr));
+    std::string contents(65536, 0);
+    DWORD size = 0;
+    if (!file || !ReadFile(file.value, contents.data(), DWORD(contents.size()), &size, nullptr)) return false;
+    contents.resize(size);
+    ConnectionFile found;
+    const bool usable = parseFile(contents, found);
+    wipe(contents);
+    if (!usable) return false;
+    const auto slash = path.find_last_of(L"\\/");
+    p.name = path.substr(slash == Text::npos ? 0 : slash + 1);
+    p.name.resize(std::min(p.name.size(), p.name.rfind(L'.')));
+    p.address = widen(found.address.text());
+    p.user = widen(found.user);
+    p.viewOnly = found.viewOnly;
+    p.shared = found.shared;
+    p.fullScreen = found.fullScreen;
+    login.user = found.user;
+    login.password = found.password;
+    wipe(found.password);
+    return true;
+}
+
+bool Manager::open() {
+    if (hwnd) {
+        reveal(hwnd, IsIconic(hwnd) ? SW_RESTORE : SW_SHOW, [this] { present(); });
+        SetForegroundWindow(hwnd);
+        return true;
+    }
+    const int dpi = dpiFor(GetDesktopWindow());
+    RECT work{};
+    SystemParametersInfoW(SPI_GETWORKAREA, 0, &work, 0);
+    const int w = std::min(int(work.right - work.left), MulDiv(1096, dpi, 96)),
+              h = std::min(int(work.bottom - work.top), MulDiv(808, dpi, 96));
+    const int x = work.left + (work.right - work.left - w) / 2,
+              y = work.top + (work.bottom - work.top - h) / 2;
+    if (!create({L"SlateVNC.Viewer",
+                 L"Slate VNC Viewer",
+                 WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,
+                 0,
+                 nullptr,
+                 {x, y, x + w, y + h}}))
+        return false;
+    fields.clear();
+    addField(AddressField, 255, L"host, host:1 or host:5901");
+    addField(NameField, 80, L"Optional");
+    addField(UserField, 255, L"If needed");
+    addField(PasswordField, 255, nullptr, ES_PASSWORD);
+    addField(GatewayField, 255, L"user@host");
+    addField(FilterField, 80, L"Search");
+    for (int size : {ICON_BIG, ICON_SMALL})
+        SendMessageW(hwnd, WM_SETICON, WPARAM(size), LPARAM(LoadIconW(module(), MAKEINTRESOURCEW(101))));
+    DragAcceptFiles(hwnd, TRUE);
+    all = loadProfiles();
+    filter();
+    edit(all.empty() ? Profile() : all.front());
+    ready = true;
+    reveal(hwnd, SW_SHOW, [this] { present(); });
+    SetForegroundWindow(hwnd);
+    SetFocus(all.empty() ? fieldWindow(AddressField) : hwnd);
+    return true;
+}
+void Manager::message(const Text& text, bool error) {
+    hint = text;
+    failed = error;
+    if (!text.empty() && error) app::record(text);
+    redraw();
+}
+void Manager::filter() {
+    const Text words = lower(trimmed(value(FilterField)));
+    shown.clear();
+    for (int i = 0; i < int(all.size()); ++i)
+        if (matches(all[size_t(i)], words)) shown.push_back(i);
+    firstRow = 0;
+}
+// The registry may have changed because of a session.
+void Manager::reload() {
+    all = loadProfiles();
+    const int before = firstRow;
+    filter();
+    firstRow = before;
+    for (auto& p : all)
+        if (p.id == draft.id && !draft.id.empty()) {
+            draft.used = p.used;
+            draft.encrypted = p.encrypted;
+            draft.place = p.place;
+            draft.maximized = p.maximized;
+            // Show choices from the session here too, unless they were changed here as well.
+            if (!changes) edit(p);
+        }
+}
+void Manager::refresh() {
+    if (!hwnd) return;
+    reload();
+    redraw();
+}
+void Manager::edit(const Profile& p) {
+    loading = true;
+    draft = p;
+    setValue(AddressField, p.address);
+    setValue(NameField, p.name);
+    setValue(UserField, p.user);
+    setValue(GatewayField, p.gateway);
+    SetWindowTextW(fieldWindow(PasswordField), L"");
+    SendMessageW(fieldWindow(PasswordField), EM_EMPTYUNDOBUFFER, 0, 0);
+    remember = !p.password.empty();
+    changes = false;
+    loading = false;
+    reveals(false);
+    message(L"");
+}
+void Manager::edited(int id) {
+    if (loading) return;
+    if (id == FilterField)
+        filter();
+    else {
+        changes = true;
+        hint.clear();
+        failed = false;
+    }
+    redraw();
+}
+void Manager::reveals(bool on) {
+    revealed = on;
+    HWND h = fieldWindow(PasswordField);
+    SendMessageW(h, EM_SETPASSWORDCHAR, on ? 0 : 0x25cf, 0);
+    InvalidateRect(h, nullptr, TRUE);
+    redraw();
+}
+bool Manager::collect() {
+    Address parsed;
+    const Text address = trimmed(value(AddressField));
+    if (address.empty()) {
+        message(L"Enter the address of a VNC server.", true);
+        SetFocus(fieldWindow(AddressField));
+        return false;
+    }
+    if (!parse(narrow(address), parsed) || parsed.host.empty()) {
+        message(L"This address is not valid. Use host, host:1 for display 1 or host:5901 for a port.", true);
+        SetFocus(fieldWindow(AddressField));
+        return false;
+    }
+    draft.address = address;
+    draft.name = trimmed(value(NameField));
+    draft.user = trimmed(value(UserField));
+    draft.gateway = trimmed(value(GatewayField));
+    return true;
+}
+bool Manager::store() {
+    Text typed = value(PasswordField);
+    if (!remember)
+        draft.password.clear();
+    else if (!typed.empty())
+        draft.password = protect(narrow(typed));
+    SecureZeroMemory(typed.data(), typed.size() * sizeof(wchar_t));
+    // Typing the address of a saved connection means that connection, unless this one gets another name.
+    if (draft.id.empty())
+        for (auto& p : all)
+            if (p.address == draft.address && p.user == draft.user && p.gateway == draft.gateway &&
+                (draft.name.empty() || p.name.empty() || p.name == draft.name)) {
+                Profile merged = draft.standard() ? p : draft;
+                merged.id = p.id;
+                merged.name = draft.name.empty() ? p.name : draft.name;
+                merged.password = draft.password.empty() ? p.password : draft.password;
+                merged.used = p.used;
+                merged.encrypted = p.encrypted;
+                merged.place = p.place;
+                merged.maximized = p.maximized;
+                draft = merged;
+                break;
+            }
+    if (!save(draft)) {
+        message(L"Windows could not save this connection.", true);
+        return false;
+    }
+    changes = false;
+    reload();
+    showRow();
+    return true;
+}
+void Manager::connect(Profile p) {
+    Credentials login;
+    if (p.id == draft.id || p.id.empty()) {
+        if (!collect()) return;
+        login.password = narrow(value(PasswordField));
+        login.user = narrow(draft.user);
+        if (!store()) return;
+        draft.viewOnly = draft.viewOnly || p.viewOnly;
+        const bool full = p.fullScreen;
+        const Profile saved = draft;
+        edit(saved);
+        p = saved;
+        p.fullScreen = p.fullScreen || full;
+    }
+    if (raiseSession(p.id)) return;
+    message(L"");
+    openSession(p, login);
+}
+void Manager::remove() {
+    if (draft.id.empty()) return edit({});
+    if (ask(hwnd, {.title = L"Slate VNC Viewer",
+                   .heading = L"Delete " + draft.title() + L"?",
+                   .body = L"This removes the connection with its settings and password from this PC.",
+                   .icon = Trash,
+                   .tone = Tone::Danger,
+                   .buttons = {L"Delete", L"Cancel"}}) != 0)
+        return;
+    erase(draft);
+    app::record(L"Deleted " + draft.title());
+    draft = {};
+    reload();
+    edit(all.empty() ? Profile() : all.front());
+    showRow();
+}
+void Manager::select(int by) {
+    if (shown.empty()) return;
+    int now = by > 0 ? -1 : int(shown.size());
+    for (int i = 0; i < int(shown.size()); ++i)
+        if (!draft.id.empty() && all[size_t(shown[size_t(i)])].id == draft.id) now = i;
+    now = std::clamp(now + by, 0, int(shown.size()) - 1);
+    edit(all[size_t(shown[size_t(now)])]);
+    showRow();
+}
+// Scrolls to the connection being edited.
+void Manager::showRow() {
+    for (int i = 0; i < int(shown.size()); ++i)
+        if (!draft.id.empty() && all[size_t(shown[size_t(i)])].id == draft.id)
+            firstRow = std::clamp(firstRow, std::max(0, i - maxRows + 1), i);
+}
+void Manager::rowMenu(int index, POINT at) {
+    const Profile p = all[size_t(index)];
+    edit(p);
+    enum { Open = 1, Watch, Full, Copied, Duplicate, Delete };
+    const int chosen = menu(hwnd, {at.x, at.y - px(4), at.x, at.y - px(4)}, false,
+                            {{.id = Open, .text = L"Connect", .icon = Start, .keys = L"Enter"},
+                             {.id = Watch, .text = L"Connect and only watch", .icon = Eye},
+                             {.id = Full, .text = L"Connect in full screen", .icon = Expand},
+                             {.kind = Item::Line},
+                             {.id = Copied, .text = L"Copy the address", .icon = slate::Copy},
+                             {.id = Duplicate, .text = L"Duplicate", .icon = Plus},
+                             {.id = Delete, .text = L"Delete…", .icon = Trash, .keys = L"Del"}});
+    if (chosen == Open) connect(p);
+    if (chosen == Watch || chosen == Full) {
+        // Only for this time.
+        Profile once = p;
+        once.viewOnly |= chosen == Watch;
+        once.fullScreen |= chosen == Full;
+        if (!raiseSession(p.id)) openSession(once);
+    }
+    if (chosen == Copied) setText(hwnd, p.address);
+    if (chosen == Duplicate) {
+        Profile twin = p;
+        twin.id.clear();
+        twin.name = p.title() + L" copy";
+        twin.used = 0;
+        twin.encrypted = -1;
+        if (save(twin)) {
+            reload();
+            edit(twin);
+        }
+    }
+    if (chosen == Delete) remove();
+}
+void Manager::encryptionMenu() {
+    Address a;
+    std::vector<Item> items{{.text = L"Encryption", .kind = Item::Heading}};
+    const wchar_t* names[] = {L"Automatic, when the server supports it", L"Required", L"Off"};
+    for (int i = 0; i < 3; ++i)
+        items.push_back({.id = i + 1, .text = names[i], .checked = int(draft.protection) == i});
+    Text key;
+    if (parse(narrow(value(AddressField)), a) && !a.host.empty()) {
+        const Text via = trimmed(value(GatewayField));
+        key = (via.empty() ? L"" : via + L" > ") + widen(a.host) + L":" + number(a.port);
+    }
+    const auto known = key.empty() ? std::string() : trustedKey(key);
+    items.push_back({.kind = Item::Line});
+    items.push_back(
+        {.id = 4, .text = L"Forget the key of this server", .icon = Key, .enabled = !known.empty()});
+    const int chosen = menu(hwnd, screenArea(EncryptionButton), true, items);
+    if (chosen == 4) {
+        trustKey(key, "");
+        message(L"The next connection asks whether to trust the server.");
+    } else if (chosen) {
+        draft.protection = Protection(chosen - 1);
+        edited(EncryptionButton);
+    }
+}
+void Manager::qualityMenu() {
+    if (const int chosen = menu(hwnd, screenArea(QualityButton), true, pictureChoices(draft))) {
+        choosePicture(draft, chosen);
+        edited(QualityButton);
+    }
+}
+void Manager::load(const Text& path) {
+    Profile p;
+    Credentials login;
+    if (!readFile(path, p, login)) return message(L"This file does not describe a VNC connection.", true);
+    p.password = protect(login.password);
+    if (!save(p)) return message(L"Windows could not save this connection.", true);
+    app::record(L"Imported " + p.title());
+    reload();
+    edit(p);
+    showRow();
+}
+void Manager::import() {
+    wchar_t path[32768]{};
+    OPENFILENAMEW o{};
+    o.lStructSize = sizeof(o);
+    o.hwndOwner = hwnd;
+    o.lpstrFilter = L"VNC connections (*.vnc)\0*.vnc\0All files\0*.*\0";
+    o.lpstrFile = path;
+    o.nMaxFile = 32768;
+    o.Flags = OFN_FILEMUSTEXIST | OFN_HIDEREADONLY | OFN_NOCHANGEDIR;
+    if (GetOpenFileNameW(&o)) load(path);
+}
+void Manager::listen(int port) {
+    listener = {};
+    listening = 0;
+    if (!port) return redraw();
+    try {
+        auto socket = std::make_shared<Listener>(port);
+        listening = port;
+        app::record(L"Waiting for servers that connect to port " + number(port));
+        listener = std::jthread([this, socket](std::stop_token stop) {
+            while (!stop.stop_requested())
+                try {
+                    if (auto one = socket->accept(250))
+                        PostMessageW(hwnd, incomingEvent, 0,
+                                     LPARAM(new std::shared_ptr<Socket>(std::move(one))));
+                } catch (const std::exception&) {
+                    Sleep(200);
+                }
+        });
+    } catch (const std::exception& e) {
+        message(widen(e.what()) + L".", true);
+    }
+    redraw();
+}
+void Manager::help() {
+    ask(hwnd,
+        {.title = L"Slate VNC Viewer " SLATE_VERSION,
+         .heading = L"See and use another computer",
+         .body = L"Enter the address of a VNC server and click Connect. That also saves the connection in "
+                 L"the list. Double-click it there next time.\n\n"
+                 L"Encryption protects the connection if the server supports it. The first time, compare "
+                 L"the key with the one that the server shows. On other networks, use a VPN or an SSH "
+                 L"gateway.\n\nWhile you are connected, these keys belong to the viewer:",
+         .icon = Help,
+         .rows = {{L"Ctrl+Alt+Enter", L"Full screen. Move the pointer to the top for the controls."},
+                  {L"Ctrl+Alt+End", L"Send Ctrl+Alt+Del"},
+                  {L"Ctrl+Alt+Shift+K", L"More keys to send"},
+                  {L"Ctrl+Alt+Shift+V", L"Turn view only on or off"},
+                  {L"Ctrl+Alt+Shift+S", L"Save a picture"},
+                  {L"Ctrl+Alt+Shift+R", L"Refresh the picture"},
+                  {L"Ctrl+Alt+Shift+I", L"Connection details"},
+                  {L"Ctrl+Alt+Shift+M", L"Minimize"},
+                  {L"Ctrl+Alt+Shift+D", L"Disconnect"}}});
+}
+
+void Manager::action(int id) {
+    if (id >= RowConnect) {
+        const auto& p = all[size_t(shown[size_t(id - RowConnect)])];
+        if (raiseSession(p.id)) return;
+        if (p.id != draft.id) edit(p);
+        return connect(draft);
+    }
+    if (id >= Row) return edit(all[size_t(shown[size_t(id - Row)])]);
+    const auto flip = [&](bool& option) {
+        option = !option;
+        edited(id);
+    };
+    switch (id) {
+    case MinButton:
+        ShowWindow(hwnd, SW_MINIMIZE);
+        break;
+    case MaxButton:
+        ShowWindow(hwnd, IsZoomed(hwnd) ? SW_RESTORE : SW_MAXIMIZE);
+        break;
+    case CloseButton:
+        close();
+        break;
+    case ListenButton: {
+        if (listening) {
+            listen(0);
+            app::record(L"No longer waiting for servers");
+            break;
+        }
+        const int port = int(setting(L"ListenPort", 5500));
+        listen(port);
+        if (listening) message(L"A server can now connect to port " + number(port) + L" on this PC.");
+        break;
+    }
+    case HelpButton:
+        help();
+        break;
+    case ThemeButton:
+        setSetting(L"Dark", !night());
+        setNight(!night());
+        break;
+    case ScrollUp:
+        --firstRow;
+        redraw();
+        break;
+    case ScrollDown:
+        ++firstRow;
+        redraw();
+        break;
+    case NewButton:
+        edit({});
+        SetFocus(fieldWindow(AddressField));
+        break;
+    case ImportButton:
+        import();
+        break;
+    case DeleteButton:
+        remove();
+        break;
+    case RevealPassword:
+        reveals(!revealed);
+        break;
+    case EncryptionButton:
+        encryptionMenu();
+        break;
+    case QualityButton:
+        qualityMenu();
+        break;
+    case Remember:
+        flip(remember);
+        break;
+    case ViewOnly:
+        flip(draft.viewOnly);
+        break;
+    case Shared:
+        flip(draft.shared);
+        break;
+    case Clipboard:
+        flip(draft.clipboard);
+        break;
+    case FullScreen:
+        flip(draft.fullScreen);
+        break;
+    case SystemKeys:
+        flip(draft.systemKeys);
+        break;
+    case Follow:
+        flip(draft.follow);
+        break;
+    case Reconnect:
+        flip(draft.reconnect);
+        break;
+    case EveryDisplay:
+        flip(draft.everyDisplay);
+        break;
+    case CopyLog: {
+        Text text;
+        for (auto& e : app::history())
+            text += stamp(e.time, true) + L"  " + e.text + L"\r\n";
+        setText(hwnd, text);
+        break;
+    }
+    case ClearLog:
+        app::clearHistory();
+        logOffset = 0;
+        redraw();
+        break;
+    case SaveButton:
+        if (collect() && store()) {
+            edit(Profile(draft));
+            message(L"Saved " + draft.title() + L".");
+        }
+        break;
+    case ConnectButton:
+        connect(draft);
+        break;
+    }
+}
+bool Manager::translate(MSG& m) {
+    if (m.message == WM_KEYDOWN) {
+        const bool control = GetKeyState(VK_CONTROL) < 0, here = GetFocus() == hwnd;
+        const bool filtering = GetFocus() == fieldWindow(FilterField);
+        switch (m.wParam) {
+        case VK_UP:
+        case VK_DOWN:
+            if (!here && !filtering) break;
+            focus = 0;
+            select(m.wParam == VK_UP ? -1 : 1);
+            return true;
+        case VK_DELETE:
+            if (!here) break;
+            remove();
+            return true;
+        case VK_F1:
+            help();
+            return true;
+        case 'N':
+        case 'S':
+        case 'F':
+            if (!control) break;
+            if (m.wParam == 'F')
+                SetFocus(fieldWindow(FilterField));
+            else
+                action(m.wParam == 'N' ? NewButton : SaveButton);
+            return true;
+        }
+    }
+    return Shell::translate(m);
+}
+LRESULT Manager::handle(UINT msg, WPARAM wp, LPARAM lp) {
+    switch (msg) {
+    case incomingEvent: {
+        std::unique_ptr<std::shared_ptr<Socket>> socket(reinterpret_cast<std::shared_ptr<Socket>*>(lp));
+        Profile p;
+        p.name = widen((*socket)->peer());
+        app::record(p.name + L" connected to this PC");
+        openSession(p, {}, *socket);
+        return 0;
+    }
+    case WM_LBUTTONDBLCLK:
+    case WM_RBUTTONUP: {
+        const int id = at(GET_X_LPARAM(lp), GET_Y_LPARAM(lp));
+        if (id < Row || id >= RowConnect) break;
+        const int index = shown[size_t(id - Row)];
+        if (msg == WM_RBUTTONUP) {
+            POINT p{GET_X_LPARAM(lp), GET_Y_LPARAM(lp)};
+            ClientToScreen(hwnd, &p);
+            rowMenu(index, p);
+        } else
+            action(RowConnect + id - Row);
+        return 0;
+    }
+    case WM_MOUSEWHEEL: {
+        POINT p{GET_X_LPARAM(lp), GET_Y_LPARAM(lp)};
+        ScreenToClient(hwnd, &p);
+        const int step = GET_WHEEL_DELTA_WPARAM(wp) > 0 ? 1 : -1;
+        if (dip(p.y) < 146 + maxRows * 68)
+            firstRow -= step;
+        else
+            logOffset += 3 * step;
+        redraw();
+        return 0;
+    }
+    case WM_DROPFILES: {
+        wchar_t path[32768]{};
+        const UINT count = DragQueryFileW(HDROP(wp), 0xffffffff, nullptr, 0);
+        for (UINT i = 0; i < count; ++i)
+            if (DragQueryFileW(HDROP(wp), i, path, 32768)) load(path);
+        DragFinish(HDROP(wp));
+        return 0;
+    }
+    case WM_CLOSE:
+        listen(0);
+        DestroyWindow(hwnd);
+        return 0;
+    }
+    return Shell::handle(msg, wp, lp);
+}
+
+void Manager::paint(Draw& g) {
+    const auto& t = g.t;
+    const int w = width, h = height;
+    maxRows = std::max(1, (h - 566) / 68);
+    DrawIconEx(g.dc, px(14), px(13), fonts.icon, px(18), px(18), 0, nullptr, DI_NORMAL);
+    g.label({42, 0, 85, bar}, L"Slate VNC", Strong, t.text);
+    g.label({126, 0, 16, bar}, L"/", Heading, t.edge);
+    g.label({145, 0, 60, bar}, L"Viewer", Body, t.subtle);
+    g.box({200, 12, 56, 20}, 5, t.base, t.line);
+    g.label({200, 12, 56, 20}, SLATE_VERSION, Tag, t.muted, DT_CENTER);
+    const Text listen = listening ? L"Listening on " + number(listening) : L"Listen";
+    const int listenWidth = g.width(listen, Medium) + 44;
+    const int sessions = openSessions();
+    const Text status = sessions ? number(sessions) + (sessions == 1 ? L" session" : L" sessions") : L"Ready";
+    const int right = w - 226 - listenWidth;
+    g.dot(right - g.width(status, Small) - 12, 22, sessions ? t.green : t.muted);
+    g.label({right - 130, 0, 130, bar}, status, Small, t.subtle, DT_RIGHT);
+    button(g, {.id = ListenButton,
+               .area = {w - 218 - listenWidth, 6, listenWidth, 32},
+               .icon = Antenna,
+               .text = listen,
+               .tip = listening ? L"Stop waiting for servers" : L"Wait for a server that connects to this PC",
+               .ink = listening ? t.green : CLR_INVALID});
+    button(g, {.id = HelpButton, .area = {w - 218, 6, 32, 32}, .icon = Help, .tip = L"Help"});
+    button(g, {.id = ThemeButton,
+               .area = {w - 184, 6, 32, 32},
+               .icon = night() ? Moon : Sun,
+               .tip = night() ? L"Light appearance" : L"Dark appearance"});
+    windowButtons(g);
+    g.line(0, bar - 1, w, t.line);
+
+    const int rows = std::clamp(int(shown.size()), 1, maxRows), bottom = 100 + 68 * rows;
+    paintTable(g, bottom);
+    const int y = bottom + 60, mid = w * 54 / 100;
+    paintConnection(g, {20, y, mid - 27, 212});
+    paintSession(g, {mid + 7, y, w - mid - 27, 212});
+    paintActivity(g, {20, y + 226, w - 40, h - 80 - y - 226});
+
+    g.line(0, h - 62, w, t.line);
+    Text note = hint;
+    const Text address = trimmed(value(AddressField));
+    if (note.empty())
+        note = address.empty() ? L"Enter the address of a VNC server."
+               : changes       ? L"Connecting saves these settings."
+                               : L"Ready to connect  ·  " + address;
+    g.icon(Info, 21, h - 39, 16, failed ? t.red : t.muted);
+    g.label({46, h - 62, w - 330, 62}, note, Small, failed ? t.red : t.subtle);
+    button(g, {.id = SaveButton,
+               .area = {w - 256, h - 48, 88, 34},
+               .text = L"Save",
+               .look = Look::Border,
+               .enabled = changes && !address.empty()});
+    const bool open = sessionOpen(draft.id);
+    button(g, {.id = ConnectButton,
+               .area = {w - 158, h - 48, 138, 34},
+               .icon = open ? Monitor : Start,
+               .text = open ? L"Show" : L"Connect",
+               .look = Look::Primary,
+               .enabled = !address.empty()});
+}
+
+void Manager::paintTable(Draw& g, int bottom) {
+    const auto& t = g.t;
+    const int w = width, rows = (bottom - 100) / 68, count = int(shown.size());
+    const int address = w * 36 / 100, security = w * 57 / 100, used = w * 72 / 100;
+    firstRow = std::clamp(firstRow, 0, std::max(0, count - rows));
+    g.box({20, 62, w - 40, bottom + 46 - 62}, 10, t.panel, t.line);
+    g.label({37, 62, 200, 38}, L"Connection", Small, t.muted);
+    g.label({address, 62, 160, 38}, L"Address", Small, t.muted);
+    g.label({security, 62, 128, 38}, L"Security", Small, t.muted);
+    g.label({used, 62, 80, 38}, L"Last used", Small, t.muted);
+    if (count > rows) {
+        g.label({w - 217, 62, 108, 38},
+                number(firstRow + 1) + L"–" + number(firstRow + rows) + L" of " + number(count), Small,
+                t.subtle, DT_RIGHT);
+        button(g, {.id = ScrollUp, .area = {w - 98, 66, 30, 30}, .icon = Up, .enabled = firstRow > 0});
+        button(g, {.id = ScrollDown,
+                   .area = {w - 64, 66, 30, 30},
+                   .icon = Down,
+                   .enabled = firstRow + rows < count});
+    }
+    g.box({21, 100, w - 42, 68 * rows}, 0, t.base);
+    if (!count)
+        g.label({40, 100, w - 80, 68},
+                all.empty() ? L"Connections appear here once you have used them" : L"No match", Body,
+                t.subtle, DT_CENTER);
+    for (int j = 0; j < rows && j < count; ++j) {
+        const int index = firstRow + j, y = 100 + 68 * j;
+        const auto& p = all[size_t(shown[size_t(index)])];
+        const bool open = sessionOpen(p.id), chosen = p.id == draft.id && !draft.id.empty();
+        const Rect row{21, y, w - 42, 68};
+        if (chosen || hot == Row + index) g.box(row, 0, chosen ? t.hover : t.panel);
+        if (chosen) g.box({21, y + 1, 3, 67}, 0, t.text);
+        g.line(21, y, w - 42, t.line);
+        hit(row, Row + index);
+        g.box({37, y + 16, 36, 36}, 8, open ? t.screenFill : t.base, open ? t.green : t.line);
+        g.icon(Monitor, 46, y + 25, 18, open ? t.screenText : t.text);
+        g.label({85, y + 11, address - 100, 23}, p.title(), Strong, t.text);
+        Text about = p.viewOnly ? L"View only" : L"Keyboard and mouse";
+        if (!p.gateway.empty()) about += L"  ·  Through " + p.gateway;
+        if (!p.user.empty()) about = p.user + L"  ·  " + about;
+        g.label({85, y + 34, address - 100, 22}, about, Small, t.muted);
+        g.label({address, y, security - address - 12, 68}, p.address, Mono, t.text);
+        const bool failedBefore = p.encrypted < 0;
+        g.dot(security + 3, y + 34, p.encrypted > 0 ? t.green : t.muted);
+        g.label({security + 15, y, used - security - 24, 68},
+                failedBefore      ? L"Not used yet"
+                : p.encrypted > 0 ? L"Encrypted"
+                                  : L"Not encrypted",
+                Medium, t.text);
+        g.label({used, y, w - 156 - used, 68}, lastUsed(p.used), Small, t.subtle);
+        button(g, {.id = RowConnect + index,
+                   .area = {w - 143, y + 19, 106, 30},
+                   .icon = open ? Monitor : Start,
+                   .text = open ? L"Show" : L"Connect",
+                   .look = Look::Border});
+    }
+    g.line(21, bottom, w - 42, t.line);
+    int x = 30;
+    const auto tool = [&](int id, Icon icon, const Text& text, bool enabled) {
+        const int size = g.width(text, Medium) + 40;
+        button(g,
+               {.id = id, .area = {x, bottom + 8, size, 30}, .icon = icon, .text = text, .enabled = enabled});
+        x += size + 4;
+    };
+    tool(NewButton, Plus, L"New", true);
+    tool(ImportButton, Open, L"Import", true);
+    tool(DeleteButton, Trash, L"Delete", !draft.id.empty());
+    field(g, FilterField, {w - 257, bottom + 7, 220, 32}, L"", 22);
+    g.icon(Search, w - 63, bottom + 15, 16, t.muted);
+}
+
+void Manager::paintConnection(Draw& g, const Rect& card) {
+    const auto& t = g.t;
+    const int left = card.x + 17, y = card.y, end = card.right() - 17, room = end - left;
+    g.box(card, 10, t.base, t.line);
+    g.label({left, y + 9, 159, 28}, L"Connection", Strong, t.text);
+    const wchar_t* protections[] = {L"Automatic", L"Required", L"Off"};
+    g.label({left + 100, y + 9, room - 240, 28}, L"Encryption", Small, t.muted, DT_RIGHT);
+    button(g, {.id = EncryptionButton,
+               .area = {end - 124, y + 9, 124, 28},
+               .icon = Lock,
+               .text = protections[int(draft.protection)],
+               .look = Look::Border});
+    const int first = y + 69, second = y + 133, gap = 12, name = room * 38 / 100,
+              third = (room - 2 * gap) / 3;
+    field(g, AddressField, {left, first, room - name - gap, 33}, L"Address");
+    field(g, NameField, {end - name, first, name, 33}, L"Name");
+    field(g, UserField, {left, second, third, 33}, L"User name");
+    const Rect secret{left + third + gap, second, third, 33};
+    const bool typed = GetWindowTextLengthW(fieldWindow(PasswordField)) > 0;
+    field(g, PasswordField, secret,
+          !typed && !draft.password.empty() && remember ? L"Password  ·  saved" : L"Password", 26);
+    button(g, {.id = RevealPassword,
+               .area = {secret.right() - 32, secret.y + 2, 29, 29},
+               .icon = revealed ? Hide : Eye,
+               .enabled = typed,
+               .tip = revealed ? L"Hide password" : L"Show password"});
+    field(g, GatewayField, {secret.right() + gap, second, end - secret.right() - gap, 33}, L"SSH gateway");
+    const Text label = L"Remember password";
+    check(g, Remember, {left, y + 177, 160, 24}, label, remember);
+    const int lock = left + 24 + g.width(label, Small) + 22;
+    const Text advice = !trimmed(value(GatewayField)).empty() ? L"SSH protects the way to the gateway."
+                        : draft.protection == Protection::Required
+                            ? L"Only connects if the server can encrypt."
+                        : draft.protection == Protection::Off ? L"Never encrypts. Use a trusted network."
+                                                              : L"Encrypts whenever the server can.";
+    g.icon(Lock, lock, y + 181, 15, draft.protection == Protection::Off ? t.muted : t.green);
+    g.label({lock + 21, y + 173, end - lock - 21, 31}, advice, Small, t.subtle);
+}
+void Manager::paintSession(Draw& g, const Rect& card) {
+    const auto& t = g.t;
+    const int left = card.x + 17, y = card.y, end = card.right() - 17, second = left + (end - left) / 2;
+    g.box(card, 10, t.base, t.line);
+    g.label({left, y + 9, 70, 28}, L"Session", Strong, t.text);
+    const wchar_t* qualities[] = {L"Automatic", L"Lossless", L"High", L"Medium", L"Low"};
+    g.label({left + 80, y + 9, end - left - 220, 28}, L"Quality", Small, t.muted, DT_RIGHT);
+    button(g, {.id = QualityButton,
+               .area = {end - 124, y + 9, 124, 28},
+               .icon = Picture,
+               .text = qualities[int(draft.quality)],
+               .look = Look::Border});
+    const struct {
+        int id;
+        const wchar_t *label, *tip;
+        bool on;
+    } options[] = {
+        {ViewOnly, L"View only", L"Watch without sending keyboard and mouse input", draft.viewOnly},
+        {Shared, L"Shared session", L"Leave other viewers connected", draft.shared},
+        {Clipboard, L"Text clipboard", L"Copy text between both computers", draft.clipboard},
+        {Reconnect, L"Reconnect when lost", L"Try again after the connection drops", draft.reconnect},
+        {FullScreen, L"Start in full screen", nullptr, draft.fullScreen},
+        {EveryDisplay, L"Use every display", L"A full screen covers all displays of this PC",
+         draft.everyDisplay},
+        {Follow, L"Match window size", L"Resize the remote screen with the window, if the server can",
+         draft.follow},
+        {SystemKeys, L"Always send Alt+Tab", L"Send Alt+Tab, the Windows key and the like from a window too",
+         draft.systemKeys}};
+    for (int i = 0; i < 8; ++i) {
+        const auto& o = options[i];
+        const int x = i % 2 ? second : left;
+        check(g, o.id, {x, y + 52 + i / 2 * 38, (i % 2 ? end : second - 4) - x, 24}, o.label, o.on, true,
+              o.tip ? o.tip : L"");
+    }
+}
+void Manager::paintActivity(Draw& g, const Rect& card) {
+    const auto& t = g.t;
+    const auto history = app::history();
+    const int y = card.y, right = card.right() - 17;
+    g.box(card, 10, t.panel, t.line);
+    g.box({card.x + 1, y + 1, card.w - 2, 40}, 9, t.base);
+    g.box({card.x + 1, y + 22, card.w - 2, 19}, 0, t.base);
+    g.label({37, y, 76, 41}, L"Activity", Strong, t.text);
+    button(g, {.id = CopyLog,
+               .area = {104, y + 5, 102, 31},
+               .icon = Copy,
+               .text = L"Copy log",
+               .enabled = !history.empty()});
+    button(g, {.id = ClearLog,
+               .area = {210, y + 5, 78, 31},
+               .icon = Trash,
+               .text = L"Clear",
+               .enabled = !history.empty()});
+    g.line(card.x + 1, y + 41, card.w - 2, t.line);
+    // Split the space left over by whole rows evenly above and below them.
+    const int rowHeight = 19, space = card.h - 43, rows = std::max(1, (space - 12) / rowHeight);
+    const int top = y + 42 + (space - rowHeight * rows) / 2,
+              text = 37 + g.width(L"0000-00-00 00:00:00", Mono) + 18;
+    logOffset = std::clamp(logOffset, 0, std::max(0, int(history.size()) - rows));
+    const int start = std::max(0, int(history.size()) - logOffset - rows);
+    for (int i = 0; i < rows && start + i < int(history.size()); ++i) {
+        const auto& e = history[size_t(start + i)];
+        const int line = top + rowHeight * i;
+        g.label({37, line, text - 37, rowHeight}, stamp(e.time, true), Mono, t.muted);
+        g.label({text, line, right - text, rowHeight}, e.text, Mono, t.subtle);
+    }
+}
+} // namespace slate
