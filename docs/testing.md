@@ -16,7 +16,7 @@ ctest --test-dir build/linux --output-on-failure
 
 The wire test also shows that encryption works. Its server speaks TLS 1.3, TLS 1.2 with and without a certificate, and RSA-AES. It keeps every byte of a session and searches them for the password, a pressed key, both clipboards and the picture. The same search finds all of them in a session without encryption and none in an encrypted one. Further checks make sure that the viewer shows the right key, that refusing a key ends the connection before the name and password are sent, and that a session ends as soon as one byte was changed on the way. If someone replaces the RSA keys or damages the start of TLS, no password is sent either. On Linux, the probe also searches all memory that it frees for the password, which must not be there any more.
 
-**unit** and **wire** of 1.0.61 also ran without findings under AddressSanitizer with UndefinedBehaviorSanitizer and under ThreadSanitizer.
+**unit** and **wire** of 1.0.74 also ran without findings under AddressSanitizer with UndefinedBehaviorSanitizer and under ThreadSanitizer.
 
 A fuzzer, which is not part of the repository, plays millions of different servers against the viewer without its window, under AddressSanitizer and UndefinedBehaviorSanitizer. It invents, changes, mixes and cuts off sessions, and keeps those that reach new code. It found two errors, which are fixed since 1.0.28 and 1.0.30. The last 1.9 million sessions, with the code of 1.0.51 and 1.0.61, had no findings.
 
@@ -30,7 +30,7 @@ The GitHub workflow runs **unit** and **wire** on Linux. It does not build the W
 python3 tests/interop.py build/linux/slate_probe SERVERS [tiger] [tight] [real4] [x11vnc]
 ```
 
-| Server | Checked in 1.0.61 |
+| Server | Checked in 1.0.74 |
 | --- | --- |
 | TigerVNC 1.13.1 | Tight, ZRLE, Hextile, RRE and Raw without a differing pixel. JPEG, 65,536 and 256 colors within the expected loss. No password, TLSVnc, TLSNone, X509Vnc, X509None, RA2, RA2_256, RA2ne and RA2ne_256 |
 | TightVNC 1.3.9 | Tight, Zlib, Hextile, CoRRE, RRE and Raw without a differing pixel. JPEG within the expected loss. VNC password |
@@ -55,7 +55,7 @@ Every version so far ran under Wine 64-bit on a virtual display, at 100 % and 20
 - An SSH gateway with a stand-in for `ssh.exe` that asks for the host key and a password, and the user names that reach it
 - Direct3D and GDI drawing, and changing between them in a session after a simulated failure of the graphics card. At 100 % and lossless quality, the window matched the remote screen in every pixel with both, also in a test build that applies a rule of Windows which Wine does not have: a device context ends with the thread that made it. With GDI, parts that were drawn alone matched the whole window drawn again in every pixel, from 33 % to 300 %, also where the remote pointer moved and changed
 
-Another test, which is not part of the repository, clicks, types and drags at random in the main window and in sessions. It runs in a copy of its own, without the user's files and without a network, against small servers that change their screens, refuse or stay silent. It looks for crashes and for windows that no longer answer. The main window of 1.0.52 crashed after 325 actions, which is fixed since 1.0.53. The 58,000 actions with 1.0.61 had no findings.
+Another test, which is not part of the repository, clicks, types and drags at random in the main window and in sessions. It runs in a copy of its own, without the user's files and without a network, against small servers that change their screens, refuse or stay silent. It looks for crashes and for windows that no longer answer. The main window of 1.0.52 crashed after 325 actions, which is fixed since 1.0.53. The 58,000 actions with 1.0.61, 43,000 with 1.0.71 and 135,000 with 1.0.74 found nothing else in the viewer. Two of the last twelve runs got stuck. The stacks of the second show an endless loop in the old X11 library below Wine, which Windows does not have.
 
 ## Measurements
 
@@ -93,6 +93,8 @@ Servers with continuous updates, such as TigerVNC and Slate VNC, do not wait for
 Many servers send the whole screen as a single rectangle, which the viewer decodes on the way. At 1 Gbit/s, a busy 3840 × 2160 desktop was complete after 24 ms with ZRLE (2.8 MB) and 28 ms with Zlib (3.4 MB). Version 1.0.1 needed 41 ms and 49 ms.
 
 Under Wine on loopback, a pressed key reached the server after 0.5 ms. While the server sent 50,000 to 440,000 small messages a second, it usually took 1 to 3 ms.
+
+Without a graphics card, a small change to a 2560 × 1440 desktop that was fitted into the window took 0.5 ms of processor time under Wine, and drawing the whole window 6.5 ms.
 
 ## Remaining checks on Windows PCs
 
