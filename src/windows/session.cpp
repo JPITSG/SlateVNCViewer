@@ -220,9 +220,9 @@ class SessionWindow final : public Shell, Viewer {
     DWORD copiedAt{}; // The state of the clipboard on this PC when that text came.
     std::shared_ptr<const CursorShape> shape;
     int pointerX{}, pointerY{};
-    bool established{}, denied{}, tooMany{};
+    bool denied{}, tooMany{};
     std::string ending;
-    std::atomic<bool> first{};
+    std::atomic<bool> established{}, first{};
 
     // Reads, packs and writes pictures, so that mouse and keyboard do not wait for it.
     std::thread camera;
@@ -414,7 +414,8 @@ class SessionWindow final : public Shell, Viewer {
     void connect() {
         stopNetwork();
         finished = leaving = false;
-        first = established = denied = tooMany = slow = false;
+        denied = tooMany = slow = false;
+        established = first = false;
         Settings settings;
         settings.address = address;
         settings.login = login;
