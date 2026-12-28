@@ -161,7 +161,8 @@ class SessionWindow final : public Shell, Viewer {
         nameEvent,
         abilityEvent,
         endEvent,
-        surfaceEvent
+        surfaceEvent,
+        pictureEvent
     };
     enum : UINT_PTR { tickTimer = 1, spinTimer, followTimer, panTimer, barTimer, typeTimer, hintTimer };
 
@@ -223,6 +224,10 @@ class SessionWindow final : public Shell, Viewer {
     bool established{}, denied{}, tooMany{};
     std::string ending;
     std::atomic<bool> first{};
+
+    // Reads, packs and writes pictures, so that mouse and keyboard do not wait for it.
+    std::thread camera;
+    std::atomic<bool> taking{};
 
     // Where the picture goes. Both threads arrange it, so a new size shows right away.
     Mutex sizes;
@@ -435,13 +440,16 @@ class SessionWindow final : public Shell, Viewer {
         }
         answered.notify_all();
         client->cancel();
-        // Drawing in this window can need an answer from it.
-        while (!finished) {
+        waitFor(finished, true);
+        network.join();
+    }
+    // Drawing in this window can need an answer from it.
+    static void waitFor(const std::atomic<bool>& flag, bool value) {
+        while (flag != value) {
             MsgWaitForMultipleObjects(0, nullptr, FALSE, 1, QS_SENDMESSAGE);
             MSG msg;
             PeekMessageW(&msg, nullptr, 0, 0, PM_NOREMOVE | PM_QS_SENDMESSAGE);
         }
-        network.join();
     }
     void ended() {
         if (!finished || !network.joinable()) return;
@@ -1260,9 +1268,8 @@ class SessionWindow final : public Shell, Viewer {
             setSetting(L"GraphicsCard", gpu);
             return replaceScreen();
         case SavePicture:
-            return savePicture();
         case CopyPicture:
-            return copyPicture();
+            return takePicture(id == SavePicture);
         }
         if (const auto colors = profile.colors; choosePicture(profile, id)) {
             update([&](Profile& p) {
@@ -1315,9 +1322,32 @@ class SessionWindow final : public Shell, Viewer {
     }
 
     // --- Pictures ---
-    void savePicture() {
-        Framebuffer image;
-        if (!surface.copy(image)) return tell(L"There is no picture yet");
+    void takePicture(bool save) {
+        if (taking.exchange(true)) return;
+        if (camera.joinable()) camera.join();
+        camera = std::thread([this, save, path = save ? pictureFile() : Text()] {
+            const wchar_t* result = L"There is no picture yet";
+            HBITMAP copied{};
+            try {
+                if (Framebuffer image; surface.copy(image)) {
+                    result =
+                        save ? L"Windows could not save the picture" : L"Windows could not copy the picture";
+                    if (!save)
+                        copied = bitmapOf(image);
+                    else if (writePicture(image, path)) {
+                        note(L"Saved a picture to " + path);
+                        result = L"Saved to Pictures\\Slate VNC";
+                    }
+                }
+            } catch (const std::bad_alloc&) {
+                result = L"There is not enough memory for the picture";
+            }
+            if (!PostMessageW(hwnd, pictureEvent, WPARAM(copied), LPARAM(result)) && copied)
+                DeleteObject(copied);
+            taking = false;
+        });
+    }
+    Text pictureFile() const {
         const Text folder = pictureFolder() + L"\\Slate VNC";
         CreateDirectoryW(folder.c_str(), nullptr);
         SYSTEMTIME now{};
@@ -1328,29 +1358,29 @@ class SessionWindow final : public Shell, Viewer {
         Text name = profile.title();
         for (auto& c : name)
             if (c < 32 || wcschr(L"\\/:*?\"<>|", c)) c = L'-';
-        const Text path = folder + L"\\" + name + time + L".png";
+        return folder + L"\\" + name + time + L".png";
+    }
+    static bool writePicture(Framebuffer& image, const Text& path) {
         namespace G = Gdiplus;
         G::Bitmap bitmap(image.width(), image.height(), image.width() * 4, PixelFormat32bppRGB,
                          reinterpret_cast<BYTE*>(image.at(0, 0)));
         const CLSID png{0x557cf406, 0x1a04, 0x11d3, {0x9a, 0x73, 0x00, 0x00, 0xf8, 0x1e, 0xf3, 0x2e}};
-        if (bitmap.Save(path.c_str(), &png, nullptr) != G::Ok)
-            return tell(L"Windows could not save the picture");
-        note(L"Saved a picture to " + path);
-        tell(L"Saved to Pictures\\Slate VNC");
+        return bitmap.Save(path.c_str(), &png, nullptr) == G::Ok;
     }
-    void copyPicture() {
-        Framebuffer image;
-        if (!surface.copy(image)) return tell(L"There is no picture yet");
+    static HBITMAP bitmapOf(const Framebuffer& image) {
         BITMAPINFO head{};
         head.bmiHeader = {
             sizeof(BITMAPINFOHEADER), image.width(), -image.height(), 1, 32, BI_RGB, 0, 0, 0, 0, 0};
         HDC dc = GetDC(nullptr);
         HBITMAP bitmap = CreateDIBitmap(dc, &head.bmiHeader, CBM_INIT, image.at(0, 0), &head, DIB_RGB_COLORS);
         ReleaseDC(nullptr, dc);
-        if (setPicture(hwnd, bitmap))
-            tell(L"Copied the picture");
-        else
-            DeleteObject(bitmap);
+        return bitmap;
+    }
+    void pictureTaken(HBITMAP copied, const wchar_t* result) {
+        if (!copied) return tell(result);
+        if (setPicture(hwnd, copied)) return tell(L"Copied the picture");
+        DeleteObject(copied);
+        tell(L"Another program uses the clipboard");
     }
 
     // --- Clipboard ---
@@ -1600,6 +1630,9 @@ class SessionWindow final : public Shell, Viewer {
         case endEvent:
             ended();
             return 0;
+        case pictureEvent:
+            pictureTaken(HBITMAP(wp), reinterpret_cast<const wchar_t*>(lp));
+            return 0;
         case surfaceEvent:
             gpu = false; // For this window only.
             replaceScreen();
@@ -1795,6 +1828,8 @@ class SessionWindow final : public Shell, Viewer {
         toolbar.reset();
         info.reset();
         stopNetwork();
+        waitFor(taking, false);
+        if (camera.joinable()) camera.join();
         surface.detach();
         client.reset();
     }
