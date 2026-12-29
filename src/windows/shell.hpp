@@ -39,6 +39,7 @@ class Shell {
         Text tip{};
         bool on = false; // Stays highlighted.
         Color ink = CLR_INVALID;
+        int room = 0; // For a text that changes, so that nothing moves with it.
     };
     void button(Draw&, const Button&);
     void hit(const Rect& r, int id, const Text& tip = {}) { hits.push_back({r, id, tip}); }

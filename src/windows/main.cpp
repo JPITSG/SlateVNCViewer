@@ -3,6 +3,7 @@
 #include "session.hpp"
 #include "system.hpp"
 #include "tunnel.hpp"
+#include "update_ui.hpp"
 #include <objidl.h>
 #include <gdiplus.h>
 #include <shellapi.h>
@@ -185,7 +186,8 @@ class Controller {
         }
         if (msg == WM_COPYDATA && self) {
             const auto& data = *reinterpret_cast<COPYDATASTRUCT*>(lp);
-            if (data.cbData > 262144 || data.cbData % sizeof(wchar_t)) return FALSE;
+            if (data.cbData > 262144 || data.cbData % sizeof(wchar_t) || self->manager.updating())
+                return FALSE;
             // The other process waits, so answer it first.
             auto line =
                 std::make_unique<Text>(static_cast<wchar_t*>(data.lpData), data.cbData / sizeof(wchar_t));
@@ -212,7 +214,7 @@ class Controller {
         return SendMessageTimeoutW(other, WM_COPYDATA, 0, LPARAM(&data), SMTO_ABORTIFHUNG, 5000, &accepted) &&
                accepted;
     }
-    int run(const Text& line) {
+    int run(const Text& line, bool updated = false, bool restored = false) {
         WNDCLASSW cls{};
         cls.lpfnWndProc = procedure;
         cls.hInstance = module();
@@ -224,7 +226,10 @@ class Controller {
         SetWindowLongPtrW(hwnd, GWLP_USERDATA, LONG_PTR(this));
         app::watch(hwnd);
         app::record(L"Slate VNC Viewer " SLATE_VERSION);
-        obey(line);
+        if (updated)
+            manager.open(restored);
+        else
+            obey(line);
         Shell::loop([this] { return manager.hwnd || activeSessions() || orders; });
         app::watch(nullptr);
         waitForSessions();
@@ -239,6 +244,10 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR line, int) {
     using namespace slate;
     // Only load libraries from Windows itself, not from the folder of a download.
     SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32);
+    DWORD code{};
+    if (update::command(line, code)) return int(code); // This start only helps with an update.
+    const bool updated = !wcsncmp(line, L"--update-", 9),
+               restored = updated && !wcscmp(line, L"--update-restored");
     Gdiplus::GdiplusStartupInput input;
     ULONG_PTR token{};
     if (Gdiplus::GdiplusStartup(&token, &input, nullptr) != Gdiplus::Ok) return 1;
@@ -247,7 +256,8 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR line, int) {
     if (!answerSsh(result)) {
         Handle instance;
         HWND other{};
-        for (int tries = 0; tries < 40; ++tries) {
+        // A new version has to show its window to be kept. It does not leave that to another start.
+        for (int tries = 0; tries < 40 && !updated; ++tries) {
             instance = Handle(CreateMutexW(nullptr, FALSE, L"Local\\SlateVNCViewer"));
             if (!instance || GetLastError() != ERROR_ALREADY_EXISTS) break;
             // The other start may not have its window yet, or may be about to end.
@@ -255,7 +265,14 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR line, int) {
             instance.reset();
             Sleep(50);
         }
-        if (!other || !Controller::pass(other, line)) result = Controller().run(line);
+        if (updated) instance = Handle(CreateMutexW(nullptr, FALSE, L"Local\\SlateVNCViewer"));
+        if (other && update::underway())
+            ask(nullptr,
+                {.title = L"Slate VNC Viewer",
+                 .heading = L"An update is being installed",
+                 .body = L"Slate VNC Viewer opens again by itself when it is done. Then try again."});
+        else if (!other || !Controller::pass(other, line))
+            result = Controller().run(line, updated, restored);
     }
     Gdiplus::GdiplusShutdown(token);
     return result;

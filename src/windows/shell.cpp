@@ -270,7 +270,7 @@ void Shell::button(Draw& g, const Button& b) {
               : edge  ? t.edge
                       : CLR_INVALID);
     const int size = b.icon == None ? 0 : strong ? 17 : 16, gap = b.text.empty() || !size ? 0 : 7;
-    const int left = b.area.x + (b.area.w - size - gap - g.width(b.text, Medium)) / 2;
+    const int left = b.area.x + (b.area.w - size - gap - std::max(b.room, g.width(b.text, Medium))) / 2;
     g.icon(b.icon, left, b.area.y + (b.area.h - size) / 2, size, ink);
     if (!b.text.empty())
         g.label({left + size + gap, b.area.y, b.area.right() - left - size - gap, b.area.h}, b.text, Medium,

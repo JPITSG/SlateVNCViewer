@@ -2,12 +2,14 @@
 #include "shell.hpp"
 #include "store.hpp"
 #include "socket.hpp"
+#include "update_ui.hpp"
 
 namespace slate {
 // The main window with the saved connections.
-class Manager final : public Shell {
+class Manager final : public Shell, update::Host {
     enum {
-        ListenButton = FirstId,
+        AppUpdates = FirstId,
+        ListenButton,
         HelpButton,
         ThemeButton,
         ScrollUp,
@@ -47,7 +49,9 @@ class Manager final : public Shell {
     bool changes{}, revealed{}, remember{}, loading{}, failed{};
     Text hint;
     std::jthread listener;
-    int listening{}; // The port, or 0.
+    int listening{}, held{}; // The port, or 0.
+    update::Dialog updates{*this};
+    bool locked{}; // The Windows session.
 
     void paint(Draw&) override;
     void action(int id) override;
@@ -57,6 +61,10 @@ class Manager final : public Shell {
     bool translate(MSG&) override;
     LRESULT handle(UINT, WPARAM, LPARAM) override;
     SIZE smallest() const override { return {930, 640}; }
+    bool connected() const override;
+    bool quiet() const override;
+    void hold(bool on) override;
+    void restart() override;
 
     void paintTable(Draw&, int bottom);
     void paintConnection(Draw&, const Rect&);
@@ -82,7 +90,8 @@ class Manager final : public Shell {
     void reveals(bool);
 
   public:
-    bool open();
+    bool open(bool restored = false); // Whether an update failed and brought this version back.
+    bool updating() const { return updates.installing(); }
     void load(const Text& file); // A .vnc file from another viewer.
     void listen(int port);       // For servers that connect to this PC, or 0 to stop.
     void refresh();

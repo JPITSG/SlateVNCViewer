@@ -22,6 +22,39 @@ Connections live in `HKEY_CURRENT_USER\Software\SlateVNCViewer`. Remembered pass
 
 To remove everything, delete `SlateVNCViewer.exe` and that registry key.
 
+## Update verification and recovery
+
+The viewer fetches [a signed release record](../updater/slate.ticket) over HTTPS from the public GitHub repository. The check sends no addresses, names, passwords, settings or activity logs. Only newer, unignored releases trigger automatic downloads. The viewer stores the automatic check preference, the choice to reopen **App updates** after a restart and the version to skip as `AutoCheckForUpdates`, `ReopenAfterUpdate` and `IgnoredUpdateVersion` in its registry key. `ListenAfterUpdate` holds the port during a restart if the viewer was waiting for servers.
+
+The viewer verifies the record with its embedded RSA public key, then checks the executable's length, SHA-256 digest and x64 image type. The installer repeats those checks and verifies the staged file's Windows version and original filename before closing the current copy. The viewer has its own key and its own mark in the record, so it never accepts a release of the server. If the repository changes between requests, a mismatched download is rejected. Check again in a moment.
+
+Before it offers an update, the viewer checks whether your normal Windows account can create temporary files beside `SlateVNCViewer.exe` and read, write and replace it. Owning the file alone does not guarantee these permissions. The viewer never changes permissions to make an update possible.
+
+- **Your account** can update a writable portable copy without administrator approval. This also works in `Program Files\SlateVNCViewer` if only your account, Administrators, SYSTEM and TrustedInstaller own or can modify the folder and executable. Write access granted to a shared group such as Users blocks this route in Program Files.
+- **Administrator approval** is available only in `Program Files\SlateVNCViewer`. For a protected installation, both items must be owned by Administrators, SYSTEM or TrustedInstaller. Only those accounts may have write or delete access or permission to change ownership or permissions. An administrator can approve this update for a standard user. Portable copies never request elevation for an update.
+- **Personal administrator accounts** can also own or write to the folder or executable, if Windows confirms that your own account is an administrator. Start the viewer normally and use the same account to approve the update. The helper checks the account again.
+
+An open session blocks the installation, because the restart would end it. An offer that nobody asked for also waits until Windows is unlocked, the main window is not minimized and no address is being edited.
+
+The helper rechecks access before replacing `SlateVNCViewer.exe` and restarts the viewer under the original user account. If the new version fails to launch or exits before confirming startup, the helper attempts to restore the previous version. If startup stalls, it leaves a `.bak` file beside the executable. Keep that file until you confirm the new version works.
+
+### If an update is blocked
+
+Open **App updates**. If the last automatic check failed, use **Check failed** in the title bar to read the error. **Check now** contacts GitHub again. **Check installation** reports whether the update can run under your account, needs administrator approval or is blocked. This local check writes no files and requests no elevation. File locks, security software or later permission changes can still prevent replacement.
+
+After correcting a problem, click **Check installation** again. If a verified download is still available, the installation button will reappear. You must still click it to start the update.
+
+- **Portable copy running as administrator.** Close the viewer and open `SlateVNCViewer.exe` normally from a writable folder in your profile, such as `%LOCALAPPDATA%\Programs\SlateVNCViewer`. Avoid **Run as administrator**.
+- **Insufficient access or read-only file.** Check the file's **Properties** and the folder's **Security** tab. For a personal copy, use a writable folder in your profile.
+- **File ownership.** Check **Properties → Security → Advanced → Owner** on `SlateVNCViewer.exe`. If you installed it with your own administrator account, use that account to start the viewer and approve the update. Otherwise, ask an administrator to install a verified file owned by Administrators. Keep inherited permissions.
+- **Folder ownership or unsafe permissions.** Have an administrator restore the protected Program Files permissions or create a fresh SlateVNCViewer folder owned by Administrators and install a verified copy there. Do not give Users write access to Program Files.
+- **Administrator approval was blocked.** Ask an administrator to review the elevation policy or install the verified release manually.
+- **Download or verification failure.** Check the network advice and any HTTP or WinHTTP code. If a file differs from the signed release, wait a moment and retry. The viewer discards the rejected download.
+
+**Copy details** places the installed version, available version if known, error and recovery steps on the clipboard. It omits local paths, account names, addresses and the activity log. Nothing is sent to support automatically.
+
+To install an update by hand, close the viewer and replace it with the [latest executable](../dist/SlateVNCViewer.exe) after checking its [SHA-256 checksum](../dist/SHA256SUMS). Keep the name `SlateVNCViewer.exe`. Your saved connections stay.
+
 ## Encryption
 
 | Setting | Behavior |

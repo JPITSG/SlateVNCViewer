@@ -169,7 +169,13 @@ bool trustKey(const Text& server, const std::string& pin) {
 DWORD setting(const wchar_t* name, DWORD fallback) {
     return Registry(root, false).number(name, fallback);
 }
-void setSetting(const wchar_t* name, DWORD value) {
-    Registry(root, true).set(name, value);
+Text setting(const wchar_t* name) {
+    return Registry(root, false).text(name);
+}
+bool setSetting(const wchar_t* name, DWORD value) {
+    return Registry(root, true).set(name, value);
+}
+bool setSetting(const wchar_t* name, const Text& value) {
+    return Registry(root, true).set(name, value);
 }
 } // namespace slate

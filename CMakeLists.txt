@@ -33,14 +33,15 @@ if(WIN32)
 endif()
 
 if(WIN32)
+  add_subdirectory(updater)
   configure_file(src/windows/resources.rc.in resources.rc @ONLY)
   add_executable(SlateVNCViewer WIN32 src/windows/main.cpp src/windows/manager.cpp src/windows/session.cpp
       src/windows/shell.cpp src/windows/controls.cpp src/windows/screen.cpp src/windows/keyboard.cpp
-      src/windows/store.cpp src/windows/system.cpp src/windows/tunnel.cpp
+      src/windows/store.cpp src/windows/system.cpp src/windows/tunnel.cpp src/windows/update_ui.cpp
       ${CMAKE_CURRENT_BINARY_DIR}/resources.rc)
   target_compile_definitions(SlateVNCViewer PRIVATE SLATE_VERSION=L"${PROJECT_VERSION}")
-  target_link_libraries(SlateVNCViewer PRIVATE rfb gdiplus gdi32 user32 shell32 advapi32 crypt32 dwmapi
-      imm32 ole32 comdlg32 winmm dxguid)
+  target_link_libraries(SlateVNCViewer PRIVATE rfb slate_update gdiplus gdi32 user32 shell32 advapi32 crypt32
+      dwmapi imm32 ole32 comdlg32 winmm wtsapi32 dxguid)
   if(MINGW)
     target_link_options(SlateVNCViewer PRIVATE -municode -static -s -Wl,--no-insert-timestamp)
   elseif(MSVC)
@@ -67,6 +68,7 @@ if(BUILD_TESTING)
     endif()
   endforeach()
   add_test(NAME unit COMMAND slate_tests)
+  add_test(NAME distribution COMMAND "${CMAKE_COMMAND}" -P "${PROJECT_SOURCE_DIR}/tests/dist.cmake")
   find_package(Python3 COMPONENTS Interpreter)
   if(Python3_FOUND)
     add_test(NAME wire COMMAND ${Python3_EXECUTABLE} ${PROJECT_SOURCE_DIR}/tests/wire.py $<TARGET_FILE:slate_probe>)

@@ -10,7 +10,15 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - run: python -m pip install pycryptodome
+      - run: python -m pip install pycryptodome pefile
+      - run: python tools/release.py
       - run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
       - run: cmake --build build --config Release --parallel
       - run: ctest --test-dir build -C Release --output-on-failure
+  updates:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: cmake -S updater -B build
+      - run: cmake --build build --config Release --parallel
+      - run: ctest --test-dir build -C Release --verbose

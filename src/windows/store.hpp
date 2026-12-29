@@ -35,5 +35,7 @@ std::string trustedKey(const Text& server);
 bool trustKey(const Text& server, const std::string& pin);
 
 DWORD setting(const wchar_t* name, DWORD fallback);
-void setSetting(const wchar_t* name, DWORD value);
+Text setting(const wchar_t* name); // Empty if there is none.
+bool setSetting(const wchar_t* name, DWORD value);
+bool setSetting(const wchar_t* name, const Text& value);
 } // namespace slate

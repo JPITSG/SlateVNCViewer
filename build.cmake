@@ -14,3 +14,8 @@ execute_process(
 execute_process(
   COMMAND "${CMAKE_COMMAND}" --build "${out}" --config Release --target dist
   COMMAND_ERROR_IS_FATAL ANY)
+if(RELEASE)
+  find_program(Python3_EXECUTABLE NAMES python3 python REQUIRED)
+  execute_process(COMMAND "${Python3_EXECUTABLE}" "${root}/tools/release.py" --sign
+                  COMMAND_ERROR_IS_FATAL ANY)
+endif()

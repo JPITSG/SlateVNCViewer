@@ -49,6 +49,19 @@ If the connection is lost, the viewer connects again by itself. Every session ha
 
 Fill in **SSH gateway** as `user@host` or `user@host:port` to reach a server through SSH. This uses the OpenSSH client of Windows with your keys and configuration, and asks for passwords in its own window. The gateway opens the connection, so `localhost` in **Address** means the gateway itself.
 
+## App updates
+
+Choose **App updates** in the title bar to compare your version with the latest signed build on GitHub. By default, the viewer checks when the main window opens and every hour while it stays open. It downloads an update in the background and offers it once no session is open. Installation always requires your approval.
+
+- **Install and restart** replaces the executable and opens the main window again with your saved connections and settings. If the viewer was waiting for servers, it does so again. Select **Reopen App updates after restart** to see the result. The viewer remembers this choice.
+- **Ignore this version** skips automatic offers for that version. A manual check still offers it and can **Reinstall and restart** the current version. The viewer refuses downgrades.
+- **Stop check** cancels a download. You can also click the red checking indicator in the title bar. Clear **Check automatically at startup and every hour** for manual checks only.
+- **Check installation** checks the running copy without installing anything. If a check fails, the dialog explains why and shows **What to do**. Use **Copy details** to share the versions and the explanation. If an automatic check fails, click **Check failed** in the title bar to see the reason.
+
+Sessions come first. The viewer never checks by itself while one is open, and stops a download of its own when you connect.
+
+Keep the filename `SlateVNCViewer.exe` and launch it normally. The viewer updates under your account when you can safely replace the file. Only `Program Files\SlateVNCViewer` installations can request Windows administrator approval. See [update verification and recovery](docs/reference.md#update-verification-and-recovery). Versions before 1.0.79 cannot update themselves. [Download](https://github.com/JPITSG/SlateVNCViewer/raw/refs/heads/main/dist/SlateVNCViewer.exe) a newer one once to replace them.
+
 ## Low latency
 
 - Input leaves right away from the thread that receives it, and never waits for a picture.
@@ -101,4 +114,4 @@ The [reference](docs/reference.md) covers storage, security and the protocol. Th
 
 ## License
 
-Slate VNC Viewer is available under the [MIT License](LICENSE). You may use, change and share it, also commercially, as long as you keep the copyright and license notice. The executable embeds the project license and the notices for LibreSSL, libjpeg-turbo, zlib-ng and the bundled [Inter](assets/fonts/Inter-OFL.txt) and [Cascadia Code](assets/fonts/CascadiaCode-OFL.txt) font subsets. It also includes the [winpthreads notices](licenses/winpthreads.txt).
+Slate VNC Viewer is available under the [MIT License](LICENSE). You may use, change and share it, also commercially, as long as you keep the copyright and license notice. The executable embeds the project license and the notices for LibreSSL, libjpeg-turbo, zlib-ng and the bundled [Inter](assets/fonts/Inter-OFL.txt) and [Cascadia Code](assets/fonts/CascadiaCode-OFL.txt) font subsets. It also includes the [winpthreads notices](licenses/winpthreads.txt) and the [notice for K1 Max Manager](licenses/k1-max-manager.txt), from which the updater was adapted.

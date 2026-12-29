@@ -5,10 +5,13 @@
 #include <commdlg.h>
 #include <shellapi.h>
 #include <windowsx.h>
+#include <wtsapi32.h>
 
 namespace slate {
 namespace {
 constexpr UINT incomingEvent = WM_APP + 20;
+constexpr UINT_PTR updateTimer = 1;
+constexpr wchar_t listenLater[] = L"ListenAfterUpdate";
 Text number(int n) {
     return std::to_wstring(n);
 }
@@ -72,7 +75,7 @@ bool readFile(const Text& path, Profile& p, Credentials& login) {
     return true;
 }
 
-bool Manager::open() {
+bool Manager::open(bool restored) {
     if (hwnd) {
         toFront(hwnd);
         return true;
@@ -108,7 +111,33 @@ bool Manager::open() {
     reveal(hwnd, SW_SHOW, [this] { present(); });
     SetForegroundWindow(hwnd);
     SetFocus(all.empty() ? fieldWindow(AddressField) : hwnd);
+    const bool updated = updates.init(hwnd, restored);
+    if (updated)
+        app::record(L"Version " SLATE_VERSION L" was installed");
+    else if (restored)
+        message(L"The update failed. The previous version is back.", true);
+    if (const int port = int(setting(listenLater, 0))) {
+        setSetting(listenLater, DWORD(0));
+        if (updated || restored) listen(port);
+    }
+    WTSRegisterSessionNotification(hwnd, NOTIFY_FOR_THIS_SESSION);
+    SetTimer(hwnd, updateTimer, 500, nullptr);
     return true;
+}
+bool Manager::connected() const {
+    return activeSessions();
+}
+bool Manager::quiet() const {
+    const bool editing = changes && !trimmed(value(AddressField)).empty();
+    return !locked && !editing && !IsIconic(hwnd) && IsWindowEnabled(hwnd);
+}
+void Manager::hold(bool on) {
+    if (on) held = listening;
+    if (held) listen(on ? 0 : held);
+}
+void Manager::restart() {
+    if (held) setSetting(listenLater, DWORD(held));
+    SendMessageW(hwnd, WM_CLOSE, 0, 0);
 }
 void Manager::message(const Text& text, bool error) {
     hint = text;
@@ -462,6 +491,9 @@ void Manager::action(int id) {
     case CloseButton:
         close();
         break;
+    case AppUpdates:
+        updates.click();
+        break;
     case ListenButton: {
         if (listening) {
             listen(0);
@@ -630,10 +662,24 @@ LRESULT Manager::handle(UINT msg, WPARAM wp, LPARAM lp) {
         DragFinish(HDROP(wp));
         return 0;
     }
+    case WM_TIMER:
+        if (wp != updateTimer) break;
+        updates.poll();
+        return 0;
+    case WM_WTSSESSION_CHANGE:
+        if (wp == WTS_SESSION_LOCK || wp == WTS_CONSOLE_DISCONNECT || wp == WTS_REMOTE_DISCONNECT)
+            locked = true;
+        else if (wp == WTS_SESSION_UNLOCK || wp == WTS_CONSOLE_CONNECT || wp == WTS_REMOTE_CONNECT)
+            locked = false;
+        return 0;
     case WM_CLOSE:
         listen(0);
         DestroyWindow(hwnd);
         return 0;
+    case WM_DESTROY:
+        WTSUnRegisterSessionNotification(hwnd);
+        updates.shutdown();
+        break;
     }
     return Shell::handle(msg, wp, lp);
 }
@@ -652,9 +698,19 @@ void Manager::paint(Draw& g) {
     const int listenWidth = g.width(listen, Medium) + 44;
     const int sessions = openSessions();
     const Text status = sessions ? number(sessions) + (sessions == 1 ? L" session" : L" sessions") : L"Ready";
-    const int right = w - 226 - listenWidth;
+    // Room for the longest percentage, so that nothing moves while it counts up.
+    const int updateRoom = g.width(updates.checking() ? L"Checking (100%)…" : updates.label(), Medium);
+    const int updateWidth = std::max(120, updateRoom + 40);
+    const int right = w - 230 - listenWidth - updateWidth;
     g.dot(right - g.width(status, Small) - 12, 22, sessions ? t.green : t.muted);
     g.label({right - 130, 0, 130, bar}, status, Small, t.subtle, DT_RIGHT);
+    button(g, {.id = AppUpdates,
+               .area = {w - 222 - listenWidth - updateWidth, 6, updateWidth, 32},
+               .icon = updates.checking() ? Stop : Download,
+               .text = updates.label(),
+               .tip = updates.checking() ? L"Stop the check" : L"Compare with the latest version on GitHub",
+               .ink = updates.checking() ? t.red : CLR_INVALID,
+               .room = updateRoom});
     button(g, {.id = ListenButton,
                .area = {w - 218 - listenWidth, 6, listenWidth, 32},
                .icon = Antenna,

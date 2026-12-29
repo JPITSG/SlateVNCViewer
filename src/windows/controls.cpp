@@ -403,6 +403,11 @@ void Draw::icon(Icon i, int x, int y, int size, Color c) {
         ellipse(7, 8, 3);
         lines({{3, 17}, {9, 12}, {13, 16}, {16, 13}, {21, 17}});
         break;
+    case Download:
+        lines({{3, 15}, {3, 20}, {21, 20}, {21, 15}});
+        lines({{12, 3}, {12, 15}});
+        lines({{7, 10}, {12, 15}, {17, 10}});
+        break;
     case Pin:
         lines({{8, 3}, {16, 3}});
         lines({{9, 3}, {9, 10}, {6, 14}, {18, 14}, {15, 10}, {15, 3}});

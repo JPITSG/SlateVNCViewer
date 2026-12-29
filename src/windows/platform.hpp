@@ -3,6 +3,7 @@
 #include <ws2tcpip.h>
 #include <windows.h>
 #include "client.hpp"
+#include "handle.hpp"
 #include <functional>
 #include <string>
 #include <utility>
@@ -20,21 +21,6 @@ template <class F> F procedure(const wchar_t* library, const char* name) {
     return m ? reinterpret_cast<F>(reinterpret_cast<void*>(GetProcAddress(m, name))) : nullptr;
 }
 
-struct Handle {
-    HANDLE value;
-    explicit Handle(HANDLE h = nullptr) : value(h) {}
-    Handle(Handle&& other) noexcept : value(std::exchange(other.value, nullptr)) {}
-    Handle& operator=(Handle&& other) noexcept {
-        reset(std::exchange(other.value, nullptr));
-        return *this;
-    }
-    ~Handle() { reset(); }
-    explicit operator bool() const { return value && value != INVALID_HANDLE_VALUE; }
-    void reset(HANDLE h = nullptr) {
-        if (*this) CloseHandle(value);
-        value = h;
-    }
-};
 // A COM interface pointer.
 template <class T> class Com {
     T* p{};

@@ -5,7 +5,7 @@
 Install Python 3 and PyCryptodome in the environment that CMake will discover. The tests run on Linux and only use loopback connections, made-up passwords and generated pictures.
 
 ```sh
-python3 -m pip install pycryptodome
+python3 -m pip install pycryptodome pefile
 cmake -S . -B build/linux -DCMAKE_BUILD_TYPE=Release
 cmake --build build/linux --parallel
 ctest --test-dir build/linux --output-on-failure
@@ -20,7 +20,25 @@ The wire test also shows that encryption works. Its server speaks TLS 1.3, TLS 1
 
 A fuzzer, which is not part of the repository, plays millions of different servers against the viewer without its window, under AddressSanitizer and UndefinedBehaviorSanitizer. It invents, changes, mixes and cuts off sessions, and keeps those that reach new code. It found two errors, which are fixed since 1.0.28 and 1.0.30. The last 1.9 million sessions, with the code of 1.0.51 and 1.0.61, had no findings.
 
-The GitHub workflow runs **unit** and **wire** on Linux. It does not build the Windows application.
+**distribution** checks that `dist` keeps the newest build and the two before it, with matching checksums.
+
+**updates** needs Windows or Wine. It checks the published executable with the same verification code as the app. It tests changed signatures, truncation, corrupted images, version mismatches, ignored releases, reinstall and downgrade decisions, and malformed helper arguments. It also covers synthetic Program Files permissions with the current account's token, and a distinct explanation for every failure. When run as administrator, it starts a second copy of itself with the token and launch code used to reopen the viewer after approval. Wine accepts launches that Windows refuses, so run it on Windows, too. It builds without the rest of the app:
+
+```sh
+cmake -S updater -B build/updater
+cmake --build build/updater --config Release
+ctest --test-dir build/updater -C Release --verbose
+```
+
+The GitHub workflow runs **unit**, **distribution** and **wire** on Linux and **updates** on Windows, and checks the signature of the published executable. It does not build the Windows application.
+
+## Publishing updates
+
+Use the signed build only on the release machine. The signing key lives outside the repository in `~/.config/slatevncviewer/release-signing.pem` with owner-only permissions. Keep a private backup. Existing installations trust the matching [public key](../updater/public_key.hpp).
+
+1. Update `VERSION`, then build with `cmake -DRELEASE=ON -P build.cmake`. The release step requires Python 3, PyCryptodome and pefile. It checks the Windows executable and signs its version, length and SHA-256 digest.
+2. Verify the pair with `python3 tools/release.py` and run the tests above. A normal build can change `dist/SlateVNCViewer.exe` without regenerating the ticket. Run the signed build last.
+3. Commit the source, version, `dist/` changes and `updater/slate.ticket` together. Pushing that commit to `main` publishes the update.
 
 ## Other servers
 
@@ -53,6 +71,7 @@ Every version so far ran under Wine 64-bit on a virtual display, at 100 % and 20
 - View only with the pointer of the server, pointer shapes, minimizing, power control, what a server refuses, and servers that connect to the viewer
 - Closing a session at any moment, also while a server keeps the viewer as busy as it can, and another start while the app closes or does not answer
 - An SSH gateway with a stand-in for `ssh.exe` that asks for the host key and a password, and the user names that reach it
+- Updates in a test build of 1.0.79 with a key of its own and a small server in place of GitHub: automatic and manual checks, percentages, stopping, ignoring, reinstalling, older releases, missing, changed, shortened and overlong files, a silent network, both the portable and the Program Files route, and the way back from a version that ends or hangs at its first start. Sessions that block, stop or delay an update, waiting for servers before and after one, and another start during one
 - Direct3D and GDI drawing, and changing between them in a session after a simulated failure of the graphics card. At 100 % and lossless quality, the window matched the remote screen in every pixel with both, also in a test build that applies a rule of Windows which Wine does not have: a device context ends with the thread that made it. With GDI, parts that were drawn alone matched the whole window drawn again in every pixel, from 33 % to 300 %, also where the remote pointer moved and changed
 
 Another test, which is not part of the repository, clicks, types and drags at random in the main window and in sessions. It runs in a copy of its own, without the user's files and without a network, against small servers that change their screens, refuse or stay silent. It looks for crashes and for windows that no longer answer. The main window of 1.0.52 crashed after 325 actions, which is fixed since 1.0.53. The 58,000 actions with 1.0.61, 43,000 with 1.0.71 and 135,000 with 1.0.74 found nothing else in the viewer. Two of the last twelve runs got stuck. The stacks of the second show an endless loop in the old X11 library below Wine, which Windows does not have.
@@ -107,4 +126,5 @@ No real Windows PC was available so far. These are the main things to look at fi
 - The low-level keyboard hook, layouts with AltGr and dead keys
 - The real OpenSSH client and Windows Firewall questions in Listen mode
 - Current Mac, UltraVNC and RealVNC servers
+- An update from start to finish, with the approval in Windows for a copy in Program Files, and the message after an update that failed
 - A build with Visual Studio

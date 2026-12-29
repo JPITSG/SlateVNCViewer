@@ -62,7 +62,8 @@ enum Icon {
     Open,
     Antenna,
     Picture,
-    Pin
+    Pin,
+    Download
 };
 enum Font { Body, Small, Medium, Strong, Heading, Mono, Tag, Field, FontCount };
 int dpiFor(HWND window);
