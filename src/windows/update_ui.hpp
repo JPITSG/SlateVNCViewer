@@ -58,6 +58,7 @@ class Dialog final : public Shell {
     bool checking() const { return worker.valid(); }
     bool installing() const { return applying; }
     const Text& label() const { return caption; }
+    static constexpr const wchar_t* widestLabel = L"Checking 99%"; // Keeps the button from resizing.
 };
 bool underway(); // Whether another process is about to replace this program.
 } // namespace slate::update

@@ -698,9 +698,8 @@ void Manager::paint(Draw& g) {
     const int listenWidth = g.width(listen, Medium) + 44;
     const int sessions = openSessions();
     const Text status = sessions ? number(sessions) + (sessions == 1 ? L" session" : L" sessions") : L"Ready";
-    // Room for the longest percentage, so that nothing moves while it counts up.
-    const int updateRoom = g.width(updates.checking() ? L"Checking (100%)…" : updates.label(), Medium);
-    const int updateWidth = std::max(120, updateRoom + 40);
+    // Always room for its longest text, so that nothing moves when a check starts, counts up or ends.
+    const int updateRoom = g.width(update::Dialog::widestLabel, Medium), updateWidth = updateRoom + 40;
     const int right = w - 230 - listenWidth - updateWidth;
     g.dot(right - g.width(status, Small) - 12, 22, sessions ? t.green : t.muted);
     g.label({right - 130, 0, 130, bar}, status, Small, t.subtle, DT_RIGHT);

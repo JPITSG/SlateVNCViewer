@@ -164,10 +164,13 @@ void Dialog::poll() {
         else if (request->automatic && host.connected())
             cancel(); // A session needs the line for itself.
         else if (const int percent = request->progress; percent >= 0 && !request->cancel) {
-            const Text now = L"Checking (" + std::to_wstring(percent) + L"%)…";
+            // All of it is here at 100 %, and what is left is the check itself.
+            const Text count = std::to_wstring(percent) + L"%",
+                       now = percent < 100 ? L"Checking " + count : L"Checking…";
             if (caption == now) return;
             setCaption(now);
-            status(now, L"Downloading Slate VNC Viewer and checking it against the signed release.");
+            status(L"Checking (" + count + L")…",
+                   L"Downloading Slate VNC Viewer and checking it against the signed release.");
         }
     } else if (automatic && !hwnd && !pending && GetTickCount64() >= next && !host.connected())
         start(true);
