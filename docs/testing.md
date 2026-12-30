@@ -63,6 +63,7 @@ The older servers send parts of a picture as Raw when RRE would be larger. These
 Every version so far ran under Wine 64-bit on a virtual display, at 100 % and 200 % scaling, against TigerVNC 1.13.1, the Slate VNC fixture and small servers written in Python. These were checked in the window, and again after changes that could affect them:
 
 - Saving, finding, importing, dropping and deleting connections, also by keyboard, double clicks, the command line, both themes, help and the activity log
+- Dragging connections in a test build of 1.0.81: up, down, within a search, beyond the ends of the list and outside the window, with the wheel, canceled, and with unsaved text in the fields. The order after a restart, with new connections, and back to the last used one first
 - Questions about new and changed keys, certificates that Windows trusts, a server that stops encrypting, wrong, corrected and remembered passwords, and reconnecting
 - Keys with modifiers, Ctrl+Alt+Del, Alt+Tab, AltGr, text from programs that type, mouse buttons and positions as the remote side received them, also while a server floods the viewer with messages
 - Keys that are down when the window loses the keyboard, and their release at the server

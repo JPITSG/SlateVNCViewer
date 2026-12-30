@@ -20,11 +20,15 @@ struct Profile {
     int encrypted = -1;     // Whether that connection was. -1 if it never connected.
     RECT place{};           // Of the session window.
     bool maximized = false;
+    std::size_t rank = 0; // In the order of the user, or 0.
 
     Text title() const { return name.empty() ? address : name; }
     bool standard() const; // Whether every choice is still the usual one.
 };
-std::vector<Profile> loadProfiles(); // The last used one first.
+// In the order of the user with new ones on top. Without such an order, the last used one is first.
+std::vector<Profile> loadProfiles();
+bool arrange(const std::vector<Profile>&); // Keeps this order, or none if it is empty.
+bool arranged();                           // Whether there is an order of the user.
 bool save(Profile&);
 // Changes a saved connection without touching what another window changed.
 bool updateProfile(const Text& id, const std::function<void(Profile&)>&);

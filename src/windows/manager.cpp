@@ -10,7 +10,7 @@
 namespace slate {
 namespace {
 constexpr UINT incomingEvent = WM_APP + 20;
-constexpr UINT_PTR updateTimer = 1;
+constexpr UINT_PTR updateTimer = 1, scrollTimer = 2;
 constexpr wchar_t listenLater[] = L"ListenAfterUpdate";
 Text number(int n) {
     return std::to_wstring(n);
@@ -129,7 +129,7 @@ bool Manager::connected() const {
 }
 bool Manager::quiet() const {
     const bool editing = changes && !trimmed(value(AddressField)).empty();
-    return !locked && !editing && !IsIconic(hwnd) && IsWindowEnabled(hwnd);
+    return !locked && !editing && drag.id.empty() && !IsIconic(hwnd) && IsWindowEnabled(hwnd);
 }
 void Manager::hold(bool on) {
     if (on) held = listening;
@@ -152,8 +152,38 @@ void Manager::filter() {
         if (matches(all[size_t(i)], words)) shown.push_back(i);
     firstRow = 0;
 }
-bool Manager::listed() const {
-    return std::any_of(shown.begin(), shown.end(), [this](int i) { return all[size_t(i)].id == draft.id; });
+int Manager::rowOf(const Text& id) const {
+    for (int i = 0; i < int(shown.size()); ++i)
+        if (all[size_t(shown[size_t(i)])].id == id) return i;
+    return -1;
+}
+int Manager::landing() const {
+    return std::clamp(firstRow, 0, lastTop()) +
+           std::clamp((drag.y - drag.grip + 34 - 100) / 68, 0, visibleRows() - 1);
+}
+void Manager::follow() {
+    drag.moved |= landing() != rowOf(drag.id);
+    redraw();
+}
+void Manager::drop() {
+    const int from = rowOf(drag.id), to = landing();
+    if (from < 0 || from == to) return;
+    // Next to the one that had this place. The search may hide others in between.
+    const Text neighbor = all[size_t(shown[size_t(to)])].id;
+    const auto find = [this](const Text& id) {
+        return std::find_if(all.begin(), all.end(), [&](const Profile& p) { return p.id == id; });
+    };
+    const auto it = find(drag.id);
+    const Profile moving = *it;
+    all.erase(it);
+    all.insert(find(neighbor) + (to > from), moving);
+    reorder(all);
+}
+void Manager::reorder(const std::vector<Profile>& wanted) {
+    const bool kept = arrange(wanted);
+    reload();
+    redraw();
+    if (!kept) message(L"Windows could not save this order.", true);
 }
 // The connection of a row or of its button. It can be gone by the time that somebody clicks there.
 const Profile* Manager::behind(int id) const {
@@ -170,9 +200,8 @@ void Manager::reload() {
     firstRow = before;
     // The focus stays with its connection, wherever that is now.
     if (const int kind = focus >= RowConnect ? RowConnect : Row; focus >= Row) {
-        focus = 0;
-        for (int i = 0; i < int(shown.size()); ++i)
-            if (all[size_t(shown[size_t(i)])].id == focused) focus = kind + i;
+        const int row = rowOf(focused);
+        focus = row < 0 ? 0 : kind + row;
     }
     for (auto& p : all)
         if (p.id == draft.id && !draft.id.empty()) {
@@ -324,30 +353,31 @@ void Manager::remove() {
 }
 void Manager::select(int by) {
     if (shown.empty()) return;
-    int now = by > 0 ? -1 : int(shown.size());
-    for (int i = 0; i < int(shown.size()); ++i)
-        if (!draft.id.empty() && all[size_t(shown[size_t(i)])].id == draft.id) now = i;
+    int now = rowOf(draft.id);
+    if (now < 0 && by < 0) now = int(shown.size());
     now = std::clamp(now + by, 0, int(shown.size()) - 1);
     edit(all[size_t(shown[size_t(now)])]);
     showRow();
 }
 // Scrolls to the connection being edited.
 void Manager::showRow() {
-    for (int i = 0; i < int(shown.size()); ++i)
-        if (!draft.id.empty() && all[size_t(shown[size_t(i)])].id == draft.id)
-            firstRow = std::clamp(firstRow, std::max(0, i - maxRows + 1), i);
+    if (const int row = rowOf(draft.id); row >= 0)
+        firstRow = std::clamp(firstRow, std::max(0, row - maxRows + 1), row);
 }
 void Manager::rowMenu(const Profile p, POINT at) {
     edit(p);
-    enum { Open = 1, Watch, Full, Copied, Duplicate, Delete };
-    const int chosen = menu(hwnd, {at.x, at.y - px(4), at.x, at.y - px(4)}, false,
-                            {{.id = Open, .text = L"Connect", .icon = Start, .keys = L"Enter"},
-                             {.id = Watch, .text = L"Connect and only watch", .icon = Eye},
-                             {.id = Full, .text = L"Connect in full screen", .icon = Expand},
-                             {.kind = Item::Line},
-                             {.id = Copied, .text = L"Copy the address", .icon = slate::Copy},
-                             {.id = Duplicate, .text = L"Duplicate", .icon = Plus},
-                             {.id = Delete, .text = L"Delete…", .icon = Trash, .keys = L"Del"}});
+    enum { Open = 1, Watch, Full, Copied, Duplicate, Delete, Recent };
+    const int chosen =
+        menu(hwnd, {at.x, at.y - px(4), at.x, at.y - px(4)}, false,
+             {{.id = Open, .text = L"Connect", .icon = Start, .keys = L"Enter"},
+              {.id = Watch, .text = L"Connect and only watch", .icon = Eye},
+              {.id = Full, .text = L"Connect in full screen", .icon = Expand},
+              {.kind = Item::Line},
+              {.id = Copied, .text = L"Copy the address", .icon = slate::Copy},
+              {.id = Duplicate, .text = L"Duplicate", .icon = Plus},
+              {.id = Delete, .text = L"Delete…", .icon = Trash, .keys = L"Del"},
+              {.kind = Item::Line},
+              {.id = Recent, .text = L"Sort by last use", .icon = Down, .enabled = arranged()}});
     if (chosen == Open) connect(p);
     if (chosen == Watch || chosen == Full) {
         // Only for this time.
@@ -366,9 +396,14 @@ void Manager::rowMenu(const Profile p, POINT at) {
         if (save(twin)) {
             reload();
             edit(twin);
+            showRow();
         }
     }
     if (chosen == Delete) remove();
+    if (chosen == Recent) {
+        reorder({});
+        showRow();
+    }
 }
 void Manager::encryptionMenu() {
     Address a;
@@ -451,11 +486,12 @@ void Manager::help() {
     ask(hwnd,
         {.title = L"Slate VNC Viewer " SLATE_VERSION,
          .heading = L"See and use another computer",
-         .body = L"Enter the address of a VNC server and click Connect. That also saves the connection in "
-                 L"the list. Double-click it there next time.\n\n"
-                 L"Encryption protects the connection if the server supports it. The first time, compare "
-                 L"the key with the one that the server shows. On other networks, use a VPN or an SSH "
-                 L"gateway.\n\nWhile you are connected, these keys belong to the viewer:",
+         .body =
+             L"Enter the address of a VNC server and click Connect. That also saves the connection in "
+             L"the list. Double-click it there next time. Drag connections to put them in your own order.\n\n"
+             L"Encryption protects the connection if the server supports it. The first time, compare "
+             L"the key with the one that the server shows. On other networks, use a VPN or an SSH "
+             L"gateway.\n\nWhile you are connected, these keys belong to the viewer:",
          .icon = Help,
          .rows = {{L"Ctrl+Alt+Enter", L"Full screen. Move the pointer to the top for the controls."},
                   {L"Ctrl+Alt+End", L"Send Ctrl+Alt+Del"},
@@ -590,6 +626,10 @@ void Manager::action(int id) {
     }
 }
 bool Manager::translate(MSG& m) {
+    if (m.message == WM_KEYDOWN && drag.lifted) {
+        if (m.wParam == VK_ESCAPE) ReleaseCapture();
+        return true;
+    }
     if (m.message == WM_KEYDOWN) {
         const bool here = GetFocus() == hwnd, filtering = GetFocus() == fieldWindow(FilterField);
         switch (m.wParam) {
@@ -629,8 +669,46 @@ LRESULT Manager::handle(UINT msg, WPARAM wp, LPARAM lp) {
         openSession(p, {}, *socket);
         return 0;
     }
+    case WM_LBUTTONDOWN: {
+        Shell::handle(msg, wp, lp);
+        drag = {};
+        const Profile* there = behind(pressed);
+        if (!there || pressed >= RowConnect) return 0;
+        drag.id = there->id;
+        drag.y = dip(GET_Y_LPARAM(lp));
+        drag.grip = drag.y - 100 - 68 * (pressed - Row - firstRow);
+        return 0;
+    }
+    case WM_MOUSEMOVE: {
+        if (drag.id.empty()) break;
+        if (!(wp & MK_LBUTTON)) {
+            ReleaseCapture();
+            break;
+        }
+        const int y = dip(GET_Y_LPARAM(lp));
+        if (!drag.lifted) {
+            if (std::abs(y - drag.y) < 5 || shown.size() < 2) break;
+            drag.lifted = true;
+            hot = 0;
+            SetTimer(hwnd, scrollTimer, 150, nullptr);
+        }
+        drag.y = y;
+        follow();
+        return 0;
+    }
+    case WM_LBUTTONUP:
+        // One that never left its place was a click with an unsteady hand.
+        if (!drag.moved) break;
+        drop();
+        ReleaseCapture();
+        return 0;
+    case WM_CAPTURECHANGED:
+        KillTimer(hwnd, scrollTimer);
+        drag = {};
+        break;
     case WM_LBUTTONDBLCLK:
     case WM_RBUTTONUP: {
+        if (!drag.id.empty()) return 0;
         const int id = at(GET_X_LPARAM(lp), GET_Y_LPARAM(lp));
         const Profile* there = behind(id);
         if (!there || id >= RowConnect) break;
@@ -647,6 +725,11 @@ LRESULT Manager::handle(UINT msg, WPARAM wp, LPARAM lp) {
         ScreenToClient(hwnd, &p);
         const int count = steps(wheel, GET_WHEEL_DELTA_WPARAM(wp));
         if (!count) return 0;
+        if (drag.lifted) {
+            firstRow -= count;
+            follow();
+            return 0;
+        }
         if (dip(p.y) < 146 + maxRows * 68)
             firstRow -= count;
         else
@@ -663,6 +746,13 @@ LRESULT Manager::handle(UINT msg, WPARAM wp, LPARAM lp) {
         return 0;
     }
     case WM_TIMER:
+        if (wp == scrollTimer) { // While a row is held above or below the list.
+            const int by = drag.y < 100 ? -1 : drag.y >= 100 + 68 * visibleRows() ? 1 : 0;
+            if (!by) return 0;
+            firstRow = std::clamp(firstRow + by, 0, lastTop());
+            follow();
+            return 0;
+        }
         if (wp != updateTimer) break;
         updates.poll();
         return 0;
@@ -724,7 +814,7 @@ void Manager::paint(Draw& g) {
     windowButtons(g);
     g.line(0, bar - 1, w, t.line);
 
-    const int rows = std::clamp(int(shown.size()), 1, maxRows), bottom = 100 + 68 * rows;
+    const int bottom = 100 + 68 * visibleRows();
     paintTable(g, bottom);
     const int y = bottom + 60, mid = w * 54 / 100;
     paintConnection(g, {20, y, mid - 27, 212});
@@ -756,9 +846,9 @@ void Manager::paint(Draw& g) {
 
 void Manager::paintTable(Draw& g, int bottom) {
     const auto& t = g.t;
-    const int w = width, rows = (bottom - 100) / 68, count = int(shown.size());
+    const int w = width, rows = visibleRows(), count = int(shown.size());
     const int address = w * 36 / 100, security = w * 57 / 100, used = w * 72 / 100;
-    firstRow = std::clamp(firstRow, 0, std::max(0, count - rows));
+    firstRow = std::clamp(firstRow, 0, lastTop());
     g.box({20, 62, w - 40, bottom + 46 - 62}, 10, t.panel, t.line);
     g.label({37, 62, 200, 38}, L"Connection", Small, t.muted);
     g.label({address, 62, 160, 38}, L"Address", Small, t.muted);
@@ -779,37 +869,23 @@ void Manager::paintTable(Draw& g, int bottom) {
         g.label({40, 100, w - 80, 68},
                 all.empty() ? L"Connections appear here once you have used them" : L"No match", Body,
                 t.subtle, DT_CENTER);
+    // The others make room for the row that follows the pointer.
+    const int from = drag.lifted ? rowOf(drag.id) : -1, to = from < 0 ? -1 : landing();
     for (int j = 0; j < rows && j < count; ++j) {
-        const int index = firstRow + j, y = 100 + 68 * j;
-        const auto& p = all[size_t(shown[size_t(index)])];
-        const bool open = sessionOpen(p.id), chosen = p.id == draft.id && !draft.id.empty();
-        const Rect row{21, y, w - 42, 68};
-        if (chosen || hot == Row + index) g.box(row, 0, chosen ? t.hover : t.panel);
-        if (chosen) g.box({21, y + 1, 3, 67}, 0, t.text);
-        g.line(21, y, w - 42, t.line);
-        hit(row, Row + index);
-        g.box({37, y + 16, 36, 36}, 8, open ? t.screenFill : t.base, open ? t.green : t.line);
-        g.icon(Monitor, 46, y + 25, 18, open ? t.screenText : t.text);
-        g.label({85, y + 11, address - 100, 23}, p.title(), Strong, t.text);
-        Text about = p.viewOnly ? L"View only" : L"Keyboard and mouse";
-        if (!p.gateway.empty()) about += L"  ·  Through " + p.gateway;
-        if (!p.user.empty()) about = p.user + L"  ·  " + about;
-        g.label({85, y + 34, address - 100, 22}, about, Small, t.muted);
-        g.label({address, y, security - address - 12, 68}, p.address, Mono, t.text);
-        const bool failedBefore = p.encrypted < 0;
-        g.dot(security + 3, y + 34, p.encrypted > 0 ? t.green : t.muted);
-        g.label({security + 15, y, used - security - 24, 68},
-                failedBefore      ? L"Not used yet"
-                : p.encrypted > 0 ? L"Encrypted"
-                                  : L"Not encrypted",
-                Medium, t.text);
-        g.label({used, y, w - 156 - used, 68}, lastUsed(p.used), Small, t.subtle);
-        button(g, {.id = RowConnect + index,
-                   .area = {w - 143, y + 19, 106, 30},
-                   .icon = open ? Monitor : Start,
-                   .text = open ? L"Show" : L"Connect",
-                   .look = Look::Border});
+        int index = firstRow + j;
+        const int y = 100 + 68 * j;
+        if (from >= 0 && index == to) {
+            g.box({21, y, w - 42, 68}, 0, t.panel);
+            g.line(21, y, w - 42, t.line);
+            continue;
+        }
+        if (from >= 0) {
+            index -= index > to;
+            index += index >= from;
+        }
+        paintRow(g, index, y, false);
     }
+    if (from >= 0) paintRow(g, from, std::clamp(drag.y - drag.grip, 100, 100 + 68 * (rows - 1)), true);
     g.line(21, bottom, w - 42, t.line);
     int x = 30;
     const auto tool = [&](int id, Icon icon, const Text& text, bool enabled) {
@@ -823,6 +899,48 @@ void Manager::paintTable(Draw& g, int bottom) {
     tool(DeleteButton, Trash, L"Delete", !draft.id.empty());
     field(g, FilterField, {w - 257, bottom + 7, 220, 32}, L"", 22);
     g.icon(Search, w - 63, bottom + 15, 16, t.muted);
+}
+
+void Manager::paintRow(Draw& g, int index, int y, bool lifted) {
+    const auto& t = g.t;
+    const int w = width, address = w * 36 / 100, security = w * 57 / 100, used = w * 72 / 100;
+    const auto& p = all[size_t(shown[size_t(index)])];
+    const bool open = sessionOpen(p.id), chosen = p.id == draft.id && !draft.id.empty(),
+               over = hot == Row + index;
+    const Rect row{21, y, w - 42, 68};
+    if (lifted)
+        g.box({25, y, w - 50, 68}, 8, chosen ? t.hover : t.base, t.edge);
+    else {
+        if (chosen || over) g.box(row, 0, chosen ? t.hover : t.panel);
+        if (chosen) g.box({21, y + 1, 3, 67}, 0, t.text);
+        g.line(21, y, w - 42, t.line);
+    }
+    // Shows that it can be moved.
+    if (lifted || (over && shown.size() > 1))
+        for (int i = 0; i < 6; ++i)
+            g.box({28 + i % 2 * 4, y + 28 + i / 2 * 5, 2, 2}, 0, t.muted);
+    hit(row, Row + index);
+    g.box({37, y + 16, 36, 36}, 8, open ? t.screenFill : t.base, open ? t.green : t.line);
+    g.icon(Monitor, 46, y + 25, 18, open ? t.screenText : t.text);
+    g.label({85, y + 11, address - 100, 23}, p.title(), Strong, t.text);
+    Text about = p.viewOnly ? L"View only" : L"Keyboard and mouse";
+    if (!p.gateway.empty()) about += L"  ·  Through " + p.gateway;
+    if (!p.user.empty()) about = p.user + L"  ·  " + about;
+    g.label({85, y + 34, address - 100, 22}, about, Small, t.muted);
+    g.label({address, y, security - address - 12, 68}, p.address, Mono, t.text);
+    const bool failedBefore = p.encrypted < 0;
+    g.dot(security + 3, y + 34, p.encrypted > 0 ? t.green : t.muted);
+    g.label({security + 15, y, used - security - 24, 68},
+            failedBefore      ? L"Not used yet"
+            : p.encrypted > 0 ? L"Encrypted"
+                              : L"Not encrypted",
+            Medium, t.text);
+    g.label({used, y, w - 156 - used, 68}, lastUsed(p.used), Small, t.subtle);
+    button(g, {.id = RowConnect + index,
+               .area = {w - 143, y + 19, 106, 30},
+               .icon = open ? Monitor : Start,
+               .text = open ? L"Show" : L"Connect",
+               .look = Look::Border});
 }
 
 void Manager::paintConnection(Draw& g, const Rect& card) {

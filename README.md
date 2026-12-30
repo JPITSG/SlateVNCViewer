@@ -14,7 +14,7 @@
 ## Quick start
 
 1. Run `SlateVNCViewer.exe` and enter the address of the server. `host` uses port 5900, `host:1` means display 1 (port 5901), and `host:5901` or `host::5901` names the port itself. The executable is not code-signed, so Windows may ask before it starts the first time.
-2. Click **Connect**. This also saves the connection in the list, where a double-click opens it next time.
+2. Click **Connect**. This also saves the connection in the list, where a double-click opens it next time. The last used one is on top until you drag connections into your own order.
 3. If the connection is encrypted, compare the key with the one that the server shows, then choose **Trust and connect**. Slate VNC, the server, lists it in **Activity** as `pin-sha256`.
 4. Enter the password. It is only kept if you tick **Remember on this PC**.
 

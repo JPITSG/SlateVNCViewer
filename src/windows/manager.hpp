@@ -52,6 +52,11 @@ class Manager final : public Shell, update::Host {
     int listening{}, held{}; // The port, or 0.
     update::Dialog updates{*this};
     bool locked{}; // The Windows session.
+    struct {
+        Text id;                // Of the connection under the pressed button.
+        int y{}, grip{};        // Where the pointer is, and how far below the top of the row.
+        bool lifted{}, moved{}; // Whether the row follows the pointer, and whether it left its place.
+    } drag;
 
     void paint(Draw&) override;
     void action(int id) override;
@@ -67,12 +72,20 @@ class Manager final : public Shell, update::Host {
     void restart() override;
 
     void paintTable(Draw&, int bottom);
+    void paintRow(Draw&, int index, int y, bool lifted);
     void paintConnection(Draw&, const Rect&);
     void paintSession(Draw&, const Rect&);
     void paintActivity(Draw&, const Rect&);
     void message(const Text&, bool error = false);
     void filter();
-    bool listed() const; // Whether the list shows what the fields show.
+    int rowOf(const Text& id) const; // Its place in the list, or -1.
+    int visibleRows() const { return std::clamp(int(shown.size()), 1, maxRows); }
+    int lastTop() const { return std::max(0, int(shown.size()) - visibleRows()); } // Scrolled to the end.
+    int landing() const; // Where the dragged row would go.
+    void follow();       // After the pointer or the list moved.
+    void drop();
+    void reorder(const std::vector<Profile>&);
+    bool listed() const { return rowOf(draft.id) >= 0; } // Whether the list shows what the fields show.
     void reload();
     void edit(const Profile&);
     void select(int by);

@@ -16,6 +16,12 @@ If a name has several addresses, the viewer tries the next one after 250 ms with
 
 **Import**, a file on the command line and dropping a file onto the main window accept `.vnc` files of RealVNC, TightVNC and TigerVNC. The viewer takes over the host, port, user name, view only, shared and full screen settings and the password. Such files only scramble the password with a published key, so treat them like the password itself.
 
+## Order of the connections
+
+The list starts with the connection used last. To put it in your own order, drag a connection up or down. Hold it above or below the list to scroll, and press **Esc** to leave it where it was. After that, using a connection no longer moves it, and new ones go on top. While you search, a connection moves next to the match it is dropped at. Those that the search hides keep their order.
+
+To return to the automatic order, right-click a connection and choose **Sort by last use**.
+
 ## Settings storage
 
 Connections live in `HKEY_CURRENT_USER\Software\SlateVNCViewer`. Remembered passwords are encrypted for your Windows account with DPAPI. The viewer never writes them anywhere in readable form. Deleting a connection deletes its password. The keys of trusted servers are in `Servers` below the same key, by address and gateway.

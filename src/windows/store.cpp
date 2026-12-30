@@ -5,7 +5,8 @@
 namespace slate {
 namespace {
 constexpr wchar_t root[] = L"Software\\SlateVNCViewer", servers[] = L"Software\\SlateVNCViewer\\Servers",
-                  connections[] = L"Software\\SlateVNCViewer\\Connections";
+                  connections[] = L"Software\\SlateVNCViewer\\Connections",
+                  order[] = L"Order"; // Every id between backslashes, which no id contains.
 struct Registry {
     HKEY key{};
     Registry(const Text& path, bool write) {
@@ -71,6 +72,7 @@ bool write(Profile& p) {
         wchar_t text[40]{};
         StringFromGUID2(unique, text, 40);
         p.id = text;
+        if (const Text now = setting(order); !now.empty()) setSetting(order, L"\\" + p.id + now);
     }
     Registry r(path(p.id), true);
     const std::pair<bool, DWORD> options[] = {
@@ -97,6 +99,7 @@ std::vector<Profile> loadProfiles() {
     std::vector<Profile> all;
     Registry list(connections, false);
     if (!list.key) return all;
+    const Text own = setting(order);
     for (DWORD i = 0;; ++i) {
         wchar_t id[256]{};
         DWORD length = 256;
@@ -130,10 +133,22 @@ std::vector<Profile> loadProfiles() {
             std::copy_n(b.data(), b.size(), reinterpret_cast<Byte*>(&p.used));
         if (const auto b = r.data(L"Window"); b.size() == sizeof(RECT))
             std::copy_n(b.data(), b.size(), reinterpret_cast<Byte*>(&p.place));
+        p.rank = own.find(L"\\" + p.id + L"\\") + 1; // 0 for one that is not in there.
         all.push_back(std::move(p));
     }
-    std::stable_sort(all.begin(), all.end(), [](auto& a, auto& b) { return a.used > b.used; });
+    std::stable_sort(all.begin(), all.end(),
+                     [](auto& a, auto& b) { return std::tie(a.rank, b.used) < std::tie(b.rank, a.used); });
     return all;
+}
+bool arrange(const std::vector<Profile>& all) {
+    std::lock_guard lock(changing);
+    Text now;
+    for (auto& p : all)
+        now += L"\\" + p.id;
+    return setSetting(order, now.empty() ? now : now + L"\\");
+}
+bool arranged() {
+    return !setting(order).empty();
 }
 bool Profile::standard() const {
     const auto choices = [](const Profile& p) {
