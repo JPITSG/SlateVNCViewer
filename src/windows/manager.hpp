@@ -71,6 +71,7 @@ class Manager final : public Shell, update::Host {
     void hold(bool on) override;
     void restart() override;
 
+    void paintStatus(Draw&, int room);
     void paintTable(Draw&, int bottom);
     void paintRow(Draw&, int index, int y, bool lifted);
     void paintConnection(Draw&, const Rect&);

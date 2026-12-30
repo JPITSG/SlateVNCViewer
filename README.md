@@ -51,12 +51,12 @@ Fill in **SSH gateway** as `user@host` or `user@host:port` to reach a server thr
 
 ## App updates
 
-Choose **App updates** in the title bar to compare your version with the latest signed build on GitHub. By default, the viewer checks when the main window opens and every hour while it stays open. It downloads an update in the background and offers it once no session is open. Installation always requires your approval.
+Click the version number in the title bar to open **App updates** and compare your version with the latest signed build on GitHub. By default, the viewer checks when the main window opens and every hour while it stays open. It downloads an update in the background and offers it once no session is open. Installation always requires your approval.
 
 - **Install and restart** replaces the executable and opens the main window again with your saved connections and settings. If the viewer was waiting for servers, it does so again. Select **Reopen App updates after restart** to see the result. The viewer remembers this choice.
 - **Ignore this version** skips automatic offers for that version. A manual check still offers it and can **Reinstall and restart** the current version. The viewer refuses downgrades.
-- **Stop check** cancels a download. You can also click the red checking indicator in the title bar. Clear **Check automatically at startup and every hour** for manual checks only.
-- **Check installation** checks the running copy without installing anything. If a check fails, the dialog explains why and shows **What to do**. Use **Copy details** to share the versions and the explanation. If an automatic check fails, click **Check failed** in the title bar to see the reason.
+- **Stop check** cancels a download. You can also click the red progress that replaces the version number in the title bar. Clear **Check automatically at startup and every hour** for manual checks only.
+- **Check installation** checks the running copy without installing anything. If a check fails, the dialog explains why and shows **What to do**. Use **Copy details** to share the versions and the explanation. If an automatic check fails, the version number changes to **Check failed**. Click it to see the reason.
 
 Sessions come first. The viewer never checks by itself while one is open, and stops a download of its own when you connect.
 

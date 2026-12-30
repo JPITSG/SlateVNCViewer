@@ -270,10 +270,10 @@ void Shell::button(Draw& g, const Button& b) {
               : edge  ? t.edge
                       : CLR_INVALID);
     const int size = b.icon == None ? 0 : strong ? 17 : 16, gap = b.text.empty() || !size ? 0 : 7;
-    const int left = b.area.x + (b.area.w - size - gap - std::max(b.room, g.width(b.text, Medium))) / 2;
+    const int left = b.area.x + (b.area.w - size - gap - std::max(b.room, g.width(b.text, b.font))) / 2;
     g.icon(b.icon, left, b.area.y + (b.area.h - size) / 2, size, ink);
     if (!b.text.empty())
-        g.label({left + size + gap, b.area.y, b.area.right() - left - size - gap, b.area.h}, b.text, Medium,
+        g.label({left + size + gap, b.area.y, b.area.right() - left - size - gap, b.area.h}, b.text, b.font,
                 ink);
     if (b.enabled) hit(b.area, b.id, b.tip);
 }
@@ -392,14 +392,18 @@ void Shell::render() {
     EndPaint(hwnd, &ps);
     if (moved) present();
 }
+void Shell::explain(int id) {
+    hideTip();
+    tipFor = id;
+    if (id) SetTimer(hwnd, tipTimer, 450, nullptr);
+}
 void Shell::showTip() {
     KillTimer(hwnd, tipTimer);
-    if (!hot || pressed || tipWindow) return;
+    if (!tipFor || pressed || tipWindow) return;
     for (auto& h : hits)
-        if (h.id == hot && !h.tip.empty()) {
-            auto tip = new Tip(hwnd, screenArea(hot), h.tip);
+        if (h.id == tipFor && !h.tip.empty()) {
+            auto tip = new Tip(hwnd, screenArea(tipFor), h.tip);
             tipWindow = tip->hwnd;
-            tipFor = hot;
             if (!tipWindow) delete tip;
             return;
         }
@@ -535,8 +539,7 @@ LRESULT Shell::handle(UINT msg, WPARAM wp, LPARAM lp) {
         const int id = at(GET_X_LPARAM(lp), GET_Y_LPARAM(lp));
         if (id != hot) {
             hot = id;
-            hideTip();
-            if (id) SetTimer(hwnd, tipTimer, 450, nullptr);
+            explain(id);
             redraw();
         }
         TRACKMOUSEEVENT track{sizeof(track), TME_LEAVE, hwnd, 0};

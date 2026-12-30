@@ -40,6 +40,7 @@ class Shell {
         bool on = false; // Stays highlighted.
         Color ink = CLR_INVALID;
         int room = 0; // For a text that changes, so that nothing moves with it.
+        Font font = Medium;
     };
     void button(Draw&, const Button&);
     void hit(const Rect& r, int id, const Text& tip = {}) { hits.push_back({r, id, tip}); }
@@ -85,6 +86,7 @@ class Shell {
     std::string secret(int id) const; // The same for a password.
     void setValue(int id, const Text&);
     int at(int x, int y) const;
+    void explain(int id); // Shows the tip of a control soon.
     void hideTip();
     static bool control(); // Ctrl is down. With Alt it is AltGr, which types characters.
     // Whole steps of a mouse wheel. Touchpads send many small parts of one, which add up in "sum".

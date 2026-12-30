@@ -24,7 +24,7 @@ bool underway() {
 
 bool Dialog::init(HWND window, bool restored) {
     owner = window;
-    caption = L"App updates";
+    caption.clear();
     automatic = setting(automaticValue, 1) != 0;
     reopen = setting(reopenValue, DWORD(0)) != 0;
     ignored = setting(ignoredValue);
@@ -113,7 +113,7 @@ void Dialog::start(bool automaticCheck) {
     } catch (const std::exception&) {
         request.reset();
         unreadFailure = automaticCheck;
-        setCaption(automaticCheck ? L"Check failed" : L"App updates");
+        setCaption(automaticCheck ? L"Check failed" : L"");
         return fail(
             {L"Could not start the update check",
              L"Slate VNC Viewer could not start the background download task.",
@@ -131,7 +131,7 @@ void Dialog::cancel() {
 
 void Dialog::finished() {
     worker.get();
-    setCaption(L"App updates");
+    setCaption({});
     if (request->cancel) {
         status(L"Check cancelled", L"The download was discarded.");
         // It gave way to a session, so it starts again after that.
@@ -182,7 +182,7 @@ void Dialog::click() {
     if (checking()) return cancel();
     if (unreadFailure) {
         unreadFailure = false;
-        setCaption(L"App updates");
+        setCaption({});
     } else if (!pending)
         start(false);
     show();

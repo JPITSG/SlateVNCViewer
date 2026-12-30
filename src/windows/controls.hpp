@@ -91,6 +91,7 @@ struct Draw {
     int px(int logical) const { return fonts.px(logical); }
     void box(Rect r, int radius, Color fill, Color edge = CLR_INVALID);
     void line(int x, int y, int w, Color);
+    void rule(int x, int y, int h, Color); // The same from top to bottom.
     void dot(int x, int y, Color);
     void arc(int x, int y, int size, int start, int sweep, Color);
     void icon(Icon i, int x, int y, int size, Color);

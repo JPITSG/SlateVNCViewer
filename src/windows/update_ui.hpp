@@ -28,7 +28,7 @@ class Dialog final : public Shell {
     bool automatic = true, pending = false, usable = false, newer = false, reopen = false, applying = false;
     bool blocked = false, unreadFailure = false, open = false;
     int footer{}, actionTop{}, optionsTop{};
-    Text ignored, available, heading, message, advice, caption = L"App updates", copy;
+    Text ignored, available, heading, message, advice, caption, copy;
     Tone tone{};
     void setCaption(const Text& label);
     void refresh();
@@ -57,7 +57,7 @@ class Dialog final : public Shell {
     void click();
     bool checking() const { return worker.valid(); }
     bool installing() const { return applying; }
-    const Text& label() const { return caption; }
+    const Text& label() const { return caption; } // What replaces the version in the title bar, if anything.
     static constexpr const wchar_t* widestLabel = L"Checking 99%"; // Keeps the button from resizing.
 };
 bool underway(); // Whether another process is about to replace this program.

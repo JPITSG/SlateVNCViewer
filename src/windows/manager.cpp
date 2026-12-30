@@ -631,6 +631,12 @@ bool Manager::translate(MSG& m) {
         return true;
     }
     if (m.message == WM_KEYDOWN) {
+        hideTip();
+        if (m.wParam == VK_TAB) {
+            Shell::translate(m);
+            explain(GetFocus() == hwnd ? focus : 0);
+            return true;
+        }
         const bool here = GetFocus() == hwnd, filtering = GetFocus() == fieldWindow(FilterField);
         switch (m.wParam) {
         case VK_UP:
@@ -762,6 +768,10 @@ LRESULT Manager::handle(UINT msg, WPARAM wp, LPARAM lp) {
         else if (wp == WTS_SESSION_UNLOCK || wp == WTS_CONSOLE_CONNECT || wp == WTS_REMOTE_CONNECT)
             locked = false;
         return 0;
+    case WM_MOVE:
+    case WM_KILLFOCUS: // The tip of the focused control does not end with the pointer.
+        hideTip();
+        break;
     case WM_CLOSE:
         listen(0);
         DestroyWindow(hwnd);
@@ -779,38 +789,40 @@ void Manager::paint(Draw& g) {
     const int w = width, h = height;
     maxRows = std::max(1, (h - 566) / 68);
     DrawIconEx(g.dc, px(14), px(13), fonts.icon, px(18), px(18), 0, nullptr, DI_NORMAL);
-    g.label({42, 0, 85, bar}, L"Slate VNC", Strong, t.text);
-    g.label({126, 0, 16, bar}, L"/", Heading, t.edge);
-    g.label({145, 0, 60, bar}, L"Viewer", Body, t.subtle);
-    g.box({200, 12, 56, 20}, 5, t.base, t.line);
-    g.label({200, 12, 56, 20}, SLATE_VERSION, Tag, t.muted, DT_CENTER);
-    const Text listen = listening ? L"Listening on " + number(listening) : L"Listen";
-    const int listenWidth = g.width(listen, Medium) + 44;
-    const int sessions = openSessions();
-    const Text status = sessions ? number(sessions) + (sessions == 1 ? L" session" : L" sessions") : L"Ready";
-    // Always room for its longest text, so that nothing moves when a check starts, counts up or ends.
-    const int updateRoom = g.width(update::Dialog::widestLabel, Medium), updateWidth = updateRoom + 40;
-    const int right = w - 230 - listenWidth - updateWidth;
-    g.dot(right - g.width(status, Small) - 12, 22, sessions ? t.green : t.muted);
-    g.label({right - 130, 0, 130, bar}, status, Small, t.subtle, DT_RIGHT);
+    const Text name = L"Slate VNC Viewer";
+    const int nameWidth = g.width(name, Strong), left = 50 + nameWidth;
+    g.label({42, 0, nameWidth + 1, bar}, name, Strong, t.text);
+    // The version opens App updates. A check takes its place without moving the icon or anything else.
+    const Text& check = updates.label();
+    const int widest = g.width(update::Dialog::widestLabel, Medium),
+              room = check.empty() ? g.width(SLATE_VERSION, Tag) : widest;
     button(g, {.id = AppUpdates,
-               .area = {w - 222 - listenWidth - updateWidth, 6, updateWidth, 32},
+               .area = {left, 9, 41 + room, 26},
                .icon = updates.checking() ? Stop : Download,
-               .text = updates.label(),
-               .tip = updates.checking() ? L"Stop the check" : L"Compare with the latest version on GitHub",
-               .ink = updates.checking() ? t.red : CLR_INVALID,
-               .room = updateRoom});
+               .text = check.empty() ? SLATE_VERSION : check,
+               .look = Look::Border,
+               .tip = updates.checking() ? L"App updates  ·  Stop the check"
+                      : check.empty()    ? L"App updates  ·  Compare with the latest version on GitHub"
+                                         : L"App updates  ·  See why the check failed",
+               .ink = updates.checking() ? t.red
+                      : check.empty()    ? t.subtle
+                                         : CLR_INVALID,
+               .room = room,
+               .font = check.empty() ? Tag : Medium});
+    paintStatus(g, 2 * (w / 2 - left - 41 - widest) - 16);
     button(g, {.id = ListenButton,
-               .area = {w - 218 - listenWidth, 6, listenWidth, 32},
+               .area = {w - 270, 6, 32, 32},
                .icon = Antenna,
-               .text = listen,
-               .tip = listening ? L"Stop waiting for servers" : L"Wait for a server that connects to this PC",
+               .tip = listening ? L"Listen  ·  Stop waiting for servers"
+                                : L"Listen  ·  Wait for a server that connects to this PC",
                .ink = listening ? t.green : CLR_INVALID});
-    button(g, {.id = HelpButton, .area = {w - 218, 6, 32, 32}, .icon = Help, .tip = L"Help"});
+    g.rule(w - 230, 13, 18, t.edge);
+    button(g, {.id = HelpButton, .area = {w - 221, 6, 32, 32}, .icon = Help, .tip = L"Help"});
     button(g, {.id = ThemeButton,
-               .area = {w - 184, 6, 32, 32},
+               .area = {w - 187, 6, 32, 32},
                .icon = night() ? Moon : Sun,
                .tip = night() ? L"Light appearance" : L"Dark appearance"});
+    g.rule(w - 147, 13, 18, t.edge);
     windowButtons(g);
     g.line(0, bar - 1, w, t.line);
 
@@ -842,6 +854,26 @@ void Manager::paint(Draw& g) {
                .text = open ? L"Show" : L"Connect",
                .look = Look::Primary,
                .enabled = !address.empty()});
+}
+
+// In the middle of the title bar, whatever is beside it. "room" is all it can have in a small window.
+void Manager::paintStatus(Draw& g, int room) {
+    const auto& t = g.t;
+    const int sessions = openSessions();
+    const Text state = sessions ? number(sessions) + (sessions == 1 ? L" session" : L" sessions") : L"Ready",
+               detail = listening ? L"Listening on " + number(listening) : L"Not listening";
+    const int stateWidth = g.width(state, Medium) + 1, fixed = 15 + stateWidth + 25,
+              full = g.width(detail, Mono) + 1, area = std::min(room, std::max(280, fixed + full + 32)),
+              shown = std::clamp(area - fixed - 14, 0, full);
+    g.box({(width - area) / 2, 8, area, 28}, 14, t.panel, t.line);
+    int x = (width - fixed - shown) / 2;
+    g.dot(x + 3, 22, sessions ? t.green : t.muted);
+    x += 15;
+    g.label({x, 8, stateWidth, 28}, state, Medium, t.text);
+    x += stateWidth;
+    g.rule(x + 12, 15, 14, t.edge);
+    x += 25;
+    g.label({x, 8, shown, 28}, detail, Mono, t.subtle);
 }
 
 void Manager::paintTable(Draw& g, int bottom) {
@@ -1025,16 +1057,17 @@ void Manager::paintActivity(Draw& g, const Rect& card) {
     g.box({card.x + 1, y + 1, card.w - 2, 40}, 9, t.base);
     g.box({card.x + 1, y + 22, card.w - 2, 19}, 0, t.base);
     g.label({37, y, 76, 41}, L"Activity", Strong, t.text);
+    // The second icon lines up with the right edge of the texts below.
     button(g, {.id = CopyLog,
-               .area = {104, y + 5, 102, 31},
+               .area = {card.right() - 75, y + 5, 32, 31},
                .icon = Copy,
-               .text = L"Copy log",
-               .enabled = !history.empty()});
+               .enabled = !history.empty(),
+               .tip = L"Copy the activity log"});
     button(g, {.id = ClearLog,
-               .area = {210, y + 5, 78, 31},
+               .area = {card.right() - 41, y + 5, 32, 31},
                .icon = Trash,
-               .text = L"Clear",
-               .enabled = !history.empty()});
+               .enabled = !history.empty(),
+               .tip = L"Clear the activity log"});
     g.line(card.x + 1, y + 41, card.w - 2, t.line);
     // Split the space left over by whole rows evenly above and below them.
     const int rowHeight = 19, space = card.h - 43, rows = std::max(1, (space - 12) / rowHeight);

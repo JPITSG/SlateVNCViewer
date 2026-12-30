@@ -46,7 +46,7 @@ The helper rechecks access before replacing `SlateVNCViewer.exe` and restarts th
 
 ### If an update is blocked
 
-Open **App updates**. If the last automatic check failed, use **Check failed** in the title bar to read the error. **Check now** contacts GitHub again. **Check installation** reports whether the update can run under your account, needs administrator approval or is blocked. This local check writes no files and requests no elevation. File locks, security software or later permission changes can still prevent replacement.
+Click the version number in the title bar to open **App updates**. If the last automatic check failed, it reads **Check failed** and opens the error. **Check now** contacts GitHub again. **Check installation** reports whether the update can run under your account, needs administrator approval or is blocked. This local check writes no files and requests no elevation. File locks, security software or later permission changes can still prevent replacement.
 
 After correcting a problem, click **Check installation** again. If a verified download is still available, the installation button will reappear. You must still click it to start the update.
 
@@ -84,7 +84,7 @@ The viewer starts `ssh.exe` from `System32\OpenSSH` with a forwarded port that o
 
 ## Waiting for a server
 
-Click **Listen** if the other side has to start the connection, for example behind a router. The viewer then accepts connections on port 5500. Use `--listen PORT` for another port. Windows may ask whether to let the viewer through the firewall. Every incoming connection opens a window and goes through the same key and password questions. Click **Listen** again to stop.
+Click **Listen**, the antenna in the title bar, if the other side has to start the connection, for example behind a router. The viewer then accepts connections on port 5500, which the middle of the title bar shows. Use `--listen PORT` for another port. Windows may ask whether to let the viewer through the firewall. Every incoming connection opens a window and goes through the same key and password questions. Click **Listen** again to stop.
 
 ## Keyboard
 
