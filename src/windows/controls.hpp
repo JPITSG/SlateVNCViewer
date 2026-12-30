@@ -92,12 +92,17 @@ struct Draw {
     void box(Rect r, int radius, Color fill, Color edge = CLR_INVALID);
     void line(int x, int y, int w, Color);
     void rule(int x, int y, int h, Color); // The same from top to bottom.
-    void dot(int x, int y, Color);
+    // Belongs to a label in the same row. The dot is centered on its capitals.
+    void dot(int x, int y, int h, Font, Color);
     void arc(int x, int y, int size, int start, int sweep, Color);
     void icon(Icon i, int x, int y, int size, Color);
     void label(Rect r, const Text&, Font, Color, UINT align = DT_LEFT);
     int width(const Text&, Font);
     // Breaks lines at the right edge and returns the height. Only measures without a color.
     int paragraph(int x, int y, int w, const Text&, Font, Color = CLR_INVALID);
+
+  private:
+    // The top of a line of text in the middle of this row, in pixels. Uses the selected font.
+    int textTop(int top, int bottom) const;
 };
 } // namespace slate

@@ -867,7 +867,7 @@ void Manager::paintStatus(Draw& g, int room) {
               shown = std::clamp(area - fixed - 14, 0, full);
     g.box({(width - area) / 2, 8, area, 28}, 14, t.panel, t.line);
     int x = (width - fixed - shown) / 2;
-    g.dot(x + 3, 22, sessions ? t.green : t.muted);
+    g.dot(x, 8, 28, Medium, sessions ? t.green : t.muted);
     x += 15;
     g.label({x, 8, stateWidth, 28}, state, Medium, t.text);
     x += stateWidth;
@@ -961,7 +961,7 @@ void Manager::paintRow(Draw& g, int index, int y, bool lifted) {
     g.label({85, y + 34, address - 100, 22}, about, Small, t.muted);
     g.label({address, y, security - address - 12, 68}, p.address, Mono, t.text);
     const bool failedBefore = p.encrypted < 0;
-    g.dot(security + 3, y + 34, p.encrypted > 0 ? t.green : t.muted);
+    g.dot(security, y, 68, Medium, p.encrypted > 0 ? t.green : t.muted);
     g.label({security + 15, y, used - security - 24, 68},
             failedBefore      ? L"Not used yet"
             : p.encrypted > 0 ? L"Encrypted"

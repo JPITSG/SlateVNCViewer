@@ -865,7 +865,7 @@ class SessionWindow final : public Shell, Viewer {
         if (statusWidth && right - left - statusWidth > 90) {
             right -= statusWidth;
             g.label({right, 0, statusWidth, bar}, numbers, Small, t.subtle, DT_RIGHT);
-            if (hint.empty()) g.dot(right + 3, 22, tone);
+            if (hint.empty()) g.dot(right, 0, bar, Small, tone);
             right -= 16;
         }
         const int w = std::min(wanted, right - left);
